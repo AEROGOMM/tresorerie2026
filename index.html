@@ -1964,7 +1964,7 @@ function encaissementReelChantier(op,m){
 }
 function echHtml(t){return String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function panneauChantiersPrevus(m){
-  if(!moisCouvertParExcel(m))return '';
+  const couvert=moisCouvertParExcel(m);
   const lst=[];
   SERVICES.forEach(s=>(data[m][s.code]||[]).forEach(op=>{if(op.origine==='Chantier' && op.type==='E')lst.push(op);}));
   if(!lst.length)return '';
@@ -1985,7 +1985,7 @@ function panneauChantiersPrevus(m){
   }).join('');
   return `<details open style="margin:12px 0;border:1px solid var(--border);border-radius:10px;background:rgba(63,185,80,0.07)">
     <summary style="cursor:pointer;padding:10px 14px;font-weight:700;font-size:13px">📥 Encaissements chantier prévus — ${nbAttendu} attendu(s) : <span style="color:var(--income)">${fmt(attendu)}</span>
-      <span style="font-weight:400;color:var(--muted);font-size:11px">&nbsp;· comptés dans les prévisions du mois, retirés automatiquement dès que Carole saisit l'encaissement réel</span></summary>
+      <span style="font-weight:400;color:var(--muted);font-size:11px">&nbsp;· comptés dans les prévisions du mois${couvert?', retirés automatiquement dès que Carole saisit l\'encaissement réel':' (aussi visibles dans le tableau tant que la fiche de Carole n\'est pas synchronisée)'}</span></summary>
     <table style="width:100%;font-size:12px"><thead><tr><th style="text-align:left;padding:5px 10px">Date prévue</th><th style="text-align:left;padding:5px 10px">Chantier</th><th style="text-align:right;padding:5px 10px">Montant</th><th style="text-align:left;padding:5px 10px">Statut</th></tr></thead>
     <tbody>${lignes}</tbody></table></details>`;
 }
