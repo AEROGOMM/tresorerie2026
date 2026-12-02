@@ -3941,6 +3941,39 @@ async function safeSyncTable(table, newFieldsArray, autoriserVide){
   return {skipped:false, table};
 }
 
+// -- Sauvegarde des Mouvements en respectant la synchro de la fiche Google de Carole --
+// Les lignes Origine = Excel appartiennent à la synchro (12h / 17h30) : la sauvegarde du CRM
+// (manuelle ou automatique toutes les 5 min) ne les recrée ni ne les supprime — elle met seulement
+// à jour le palier choisi dans le CRM — et ne réécrit jamais de [prévisionnel] dans un mois déjà
+// alimenté par la fiche. Ainsi un CRM resté ouvert pendant une synchro ne l'annule pas.
+async function syncMouvementsAvecExcel(mouvFields, autoriserVide){
+  const table=AT_TABLES.mouvements;
+  const existing=await atGetAll(table);
+  const excelExist=existing.filter(r=>r.fields.Origine==='Excel');
+  const autres=existing.filter(r=>r.fields.Origine!=='Excel');
+  const moisExcel=new Set(excelExist.map(r=>parseInt(r.fields.Mois,10)));
+  const aCreer=mouvFields.filter(f=>f.Origine!=='Excel' &&
+    !(moisExcel.has(f.Mois) && f.Origine==='Recurrent' && String(f.Libelle||'').indexOf('[prévisionnel]')>=0));
+  if(aCreer.length===0 && autres.length>0 && !autoriserVide) return {skipped:true, table};
+  const parSource={};
+  excelExist.forEach(r=>{if(r.fields.SourceExcel)parSource[r.fields.SourceExcel]=r;});
+  const patches=[];
+  mouvFields.forEach(f=>{
+    if(f.Origine!=='Excel' || !f.SourceExcel || !f.Palier)return;
+    const r=parSource[f.SourceExcel];
+    if(r && (r.fields.Palier||'')!==f.Palier)patches.push({id:r.id,fields:{Palier:f.Palier}});
+  });
+  if(aCreer.length) await atCreateAll(table, aCreer);
+  if(autres.length) await atDeleteAll(table, autres.map(r=>r.id));
+  for(let i=0;i<patches.length;i+=10){
+    const res=await fetch(`https://api.airtable.com/v0/${airtableState.base}/${encodeURIComponent(table)}`,
+      {method:'PATCH',headers:{Authorization:'Bearer '+airtableState.token,'Content-Type':'application/json'},
+       body:JSON.stringify({records:patches.slice(i,i+10),typecast:true})});
+    if(!res.ok && res.status!==404) throw new Error(table+' (palier) : '+await atExtractError(res));
+  }
+  return {skipped:false, table, attendu:aCreer.length+excelExist.length};
+}
+
 // -- Vérifie qu'une colonne existe dans une table Airtable (sans rien écrire) --
 // Airtable répond 422 UNKNOWN_FIELD_NAME quand on demande une colonne inconnue.
 async function atFieldExists(table, field){
@@ -4027,7 +4060,8 @@ async function airtableSaveAll(){
         ...(op.sourceExcel?{SourceExcel:op.sourceExcel}:{}),
         ...((proposeOk && op.propose)?{Propose:true}:{})});
     }));
-    let r=await safeSyncTable(AT_TABLES.mouvements, mouvFields, autoriserVidageMouvements);if(r.skipped)skippedTables.push('Mouvements');
+    let r=await syncMouvementsAvecExcel(mouvFields, autoriserVidageMouvements);if(r.skipped)skippedTables.push('Mouvements');
+    const attenduMouv=(r.attendu!=null)?r.attendu:mouvFields.length;
     autoriserVidageMouvements=false;
 
     const locFields=lsData.locataires.map(l=>({LocalId:l.id,Nom:l.nom,Site:l.site||'',
@@ -4069,9 +4103,9 @@ async function airtableSaveAll(){
       // aveuglément à l'absence d'erreur.
       atSetStatus('warn','Vérification de la sauvegarde...',t);
       const verifMouv=await atGetAll(AT_TABLES.mouvements);
-      if(verifMouv.length!==mouvFields.length){
-        atSetStatus('err',`⚠️ Incohérence détectée : ${mouvFields.length} attendu(s) sur Mouvements, ${verifMouv.length} trouvé(s) sur Airtable`,t);
-        notify(`⚠️ La sauvegarde semble incomplète (${verifMouv.length}/${mouvFields.length} lignes sur Airtable). Ne quitte pas la page — recharge (🔄) et resauvegarde.`,'error');
+      if(verifMouv.length!==attenduMouv){
+        atSetStatus('err',`⚠️ Incohérence détectée : ${attenduMouv} attendu(s) sur Mouvements, ${verifMouv.length} trouvé(s) sur Airtable`,t);
+        notify(`⚠️ La sauvegarde semble incomplète (${verifMouv.length}/${attenduMouv} lignes sur Airtable). Ne quitte pas la page — recharge (🔄) et resauvegarde.`,'error');
       } else {
         atSetStatus('ok','Sauvegardé et vérifié sur Airtable',t);
         notify(`Sauvegardé sur Airtable — vérifié (${verifMouv.length} opération(s) confirmée(s))`,'success');
