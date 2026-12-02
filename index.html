@@ -1273,6 +1273,7 @@ function renderMonth(m){
     <div class="stat-card"><div class="stat-label">Sorties</div><div class="stat-value negative">${fmt(totD)}</div></div>
     <div class="stat-card"><div class="stat-label">Solde net</div><div class="stat-value ${totE-totD>=0?'positive':'negative'}">${fmt(totE-totD)}</div></div>
   </div>
+  ${panneauChantiersPrevus(m)}
   ${(()=>{
     let semaines=getWeeksOfMonth(m);
     if(semaines.length>=2){
@@ -1490,9 +1491,11 @@ function renderMonth(m){
       }
       let firstWeekDone=false;
       weeks.forEach((w,wi)=>{
-        const weekOps=opsDisplay.filter(o=>{const d=refDate(o);return d>=w.startStr && d<=w.endStr;});
-        if(weekOps.length===0)return;
-        const wE=weekOps.filter(o=>o.type==='E' && o.service!=='CC').reduce((s,o)=>s+o.montant,0);
+        const weekOpsTous=opsDisplay.filter(o=>{const d=refDate(o);return d>=w.startStr && d<=w.endStr;});
+        const weekOps=weekOpsTous.filter(o=>!estChantierPrevuMasque(o,m));
+        const wChantierPrevu=weekOpsTous.filter(o=>estChantierPrevuMasque(o,m)).reduce((s,o)=>s+o.montant,0);
+        if(weekOpsTous.length===0)return;
+        const wE=weekOpsTous.filter(o=>o.type==='E' && o.service!=='CC').reduce((s,o)=>s+o.montant,0);
         const wD=weekOps.filter(o=>o.type==='D' && o.service!=='CC').reduce((s,o)=>s+o.montant,0);
         const isCurrent=todayStr2>=w.startStr && todayStr2<=w.endStr;
         const weekBg=weekBands[wi%2];
@@ -1504,7 +1507,7 @@ function renderMonth(m){
         out+=`<tr style="background:rgba(88,166,255,0.28)">
           <td colspan="13" style="padding:8px 12px;font-size:11px;font-weight:700;border-top:2px solid var(--accent)">
             📅 Semaine du ${lbl(w.start)} au ${lbl(w.end)} ${isCurrent?'<span style="color:var(--accent)">— semaine en cours</span>':''}
-            &nbsp;·&nbsp; Entrées <span style="color:var(--income)">${fmt(wE)}</span>
+            &nbsp;·&nbsp; Entrées <span style="color:var(--income)">${fmt(wE)}</span>${wChantierPrevu>0?` <span style="font-weight:400;color:var(--muted)">(dont 📥 chantiers prévus ${fmt(wChantierPrevu)})</span>`:''}
             &nbsp;·&nbsp; Sorties <span style="color:var(--expense)">${fmt(wD)}</span>
             &nbsp;·&nbsp; Résultat <span style="color:${wE-wD>=0?'var(--income)':'var(--expense)'}">${fmt(wE-wD)}</span>
             ${(()=>{const tp=totauxPaliers(weekOps);return wD>0?`<span style="margin-left:14px;font-weight:600">${PALIERS.map(p=>tp[p.code]?`<span style="color:${p.color};margin-right:10px">${p.label} ${fmt(tp[p.code])}</span>`:'').join('')}${tp.NC?`<span style="color:var(--muted)">Non classé ${fmt(tp.NC)}</span>`:''}</span>`:'';})()}
@@ -1649,7 +1652,8 @@ function soldeDebutMois(m){
 function computeMonthOps(m){
   // Liste complète du mois (toutes prestations), triée chronologiquement, avec solde cumulé + TVA
   let all=[];
-  SERVICES.forEach(s=>(data[m][s.code]||[]).forEach(op=>all.push({...op,service:s.code,ordre:op.ordre||0})));
+  // (un encaissement chantier prévu déjà saisi en réel par Carole n'est plus compté)
+  SERVICES.forEach(s=>(data[m][s.code]||[]).forEach(op=>{if(encaissementReelChantier(op,m))return;all.push({...op,service:s.code,ordre:op.ordre||0});}));
   all.sort((a,b)=>refDate(a).localeCompare(refDate(b))||(a.ordre-b.ordre));
   let running=soldeDebutMois(m);
   all.forEach(o=>{
@@ -1932,6 +1936,59 @@ const PALIERS=[
   {code:'L2',label:'Ligne 2',nom:'Important',color:'#E5973A',bg:'#3A2508'},
   {code:'L3',label:'Ligne 3',nom:'Reportable',color:'#58A6FF',bg:'#0D2040'}
 ];
+// ── Fiche Google de Carole (synchro automatique 12h / 17h30, Origine = Excel) ──
+// Un mois qui contient des lignes de la fiche ne reçoit plus de prévisionnel généré par le CRM.
+function moisCouvertParExcel(m){return !!(data[m]&&Object.values(data[m]).some(arr=>(arr||[]).some(op=>op.origine==='Excel')));}
+// Encaissements chantier prévus (Origine = Chantier) dans un mois alimenté par la fiche :
+// ils ne s'affichent plus dans le tableau de saisie mais dans le cadre « Encaissements chantier prévus »,
+// et restent comptés dans les prévisions… jusqu'à ce que Carole saisisse l'encaissement réel
+// (reconnu par le nom du chantier + le montant à 2 % près) : ils sont alors retirés des calculs.
+function estChantierPrevuMasque(op,m){return op.origine==='Chantier' && op.type==='E' && moisCouvertParExcel(m);}
+const MOTS_VIDES_CHANTIER=['SOLDE','ACOMPTE','CHANTIER','COMMUNE','MAIRIE','MONSIEUR','MADAME','SARL','EURL','SOCIETE','ENTREPRISE','FACTURE'];
+function motsChantier(lib){
+  const nom=(lib||'').split('—').slice(1).join(' ')||lib||'';
+  return stripAccents(nom.toUpperCase()).split(/[^A-Z0-9]+/).filter(w=>w.length>=4 && !MOTS_VIDES_CHANTIER.includes(w));
+}
+function encaissementReelChantier(op,m){
+  if(op.origine!=='Chantier' || op.type!=='E' || !moisCouvertParExcel(m))return null;
+  const mots=motsChantier(op.libelle); if(!mots.length)return null;
+  for(let mm=Math.max(1,m-1);mm<=Math.min(12,m+1);mm++){
+    for(const s of SERVICES){for(const o of (data[mm][s.code]||[])){
+      if(o.origine!=='Excel' || o.type!=='E')continue;
+      const l=stripAccents((o.libelle||'').toUpperCase());
+      if(!mots.some(w=>l.includes(w)))continue;
+      if(Math.abs(parseFloat(o.montant||0)-parseFloat(op.montant||0))<=Math.max(1,op.montant*0.02))return o;
+    }}
+  }
+  return null;
+}
+function echHtml(t){return String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function panneauChantiersPrevus(m){
+  if(!moisCouvertParExcel(m))return '';
+  const lst=[];
+  SERVICES.forEach(s=>(data[m][s.code]||[]).forEach(op=>{if(op.origine==='Chantier' && op.type==='E')lst.push(op);}));
+  if(!lst.length)return '';
+  lst.sort((a,b)=>(refDate(a)||'').localeCompare(refDate(b)||''));
+  const auj=todayStr();
+  let attendu=0,nbAttendu=0;
+  const lignes=lst.map(op=>{
+    const recu=encaissementReelChantier(op,m);
+    const d=refDate(op);
+    const retard=!recu && d && d<auj;
+    if(!recu){attendu+=parseFloat(op.montant||0);nbAttendu++;}
+    const statut=recu?`<span style="color:var(--income);font-weight:700">✓ reçu</span> <span style="color:var(--muted)">(${echHtml(recu.libelle)})</span>`
+      :(retard?'<span style="color:var(--expense);font-weight:700">⏰ en retard</span>':'<span style="color:var(--muted)">à venir</span>');
+    return `<tr style="${recu?'opacity:.5':''}"><td style="padding:5px 10px;white-space:nowrap">${d?d.split('-').reverse().join('/'):'—'}</td>
+      <td style="padding:5px 10px">${echHtml(op.libelle)}</td>
+      <td style="padding:5px 10px;text-align:right;font-weight:700;color:var(--income);white-space:nowrap">${fmt(op.montant)}</td>
+      <td style="padding:5px 10px">${statut}</td></tr>`;
+  }).join('');
+  return `<details open style="margin:12px 0;border:1px solid var(--border);border-radius:10px;background:rgba(63,185,80,0.07)">
+    <summary style="cursor:pointer;padding:10px 14px;font-weight:700;font-size:13px">📥 Encaissements chantier prévus — ${nbAttendu} attendu(s) : <span style="color:var(--income)">${fmt(attendu)}</span>
+      <span style="font-weight:400;color:var(--muted);font-size:11px">&nbsp;· comptés dans les prévisions du mois, retirés automatiquement dès que Carole saisit l'encaissement réel</span></summary>
+    <table style="width:100%;font-size:12px"><thead><tr><th style="text-align:left;padding:5px 10px">Date prévue</th><th style="text-align:left;padding:5px 10px">Chantier</th><th style="text-align:right;padding:5px 10px">Montant</th><th style="text-align:left;padding:5px 10px">Statut</th></tr></thead>
+    <tbody>${lignes}</tbody></table></details>`;
+}
 function palierDef(code){return PALIERS.find(p=>p.code===code)||null;}
 function palierHerite(op){
   const lib=op.libelle||'';
@@ -2632,6 +2689,7 @@ function genererChargesPrevisionnelles(){
 
     if(c.type==='mensuelle'){
       for(let m=moisDepart;m<=12;m++){
+        if(moisCouvertParExcel(m))continue;
         const moisKey=`2026-${String(m).padStart(2,'0')}`;
         const dejaTraite=(c.historique||[]).some(h=>h.mois===moisKey);
         if(dejaTraite)continue;
@@ -2661,6 +2719,7 @@ function genererChargesPrevisionnelles(){
         });
         if(dejaTraite)continue;
         const m=t*3; // dernier mois du trimestre (3,6,9,12)
+        if(moisCouvertParExcel(m))continue;
         const moisKey=`2026-${String(m).padStart(2,'0')}`;
         if(!data[m][svc])data[m][svc]=[];
         const libelleAttendu=`${flux==='E'?'Recette récurrente':'Charge'} — ${c.nom}${c.organisme?' ('+c.organisme+')':''} — T${t} [prévisionnel]`;
@@ -3008,6 +3067,7 @@ function genererDettesPrevisionnelles(){
     let restant=parseFloat(d.montantTotal||0)-parseFloat(d.montantPaye||0)-dejaCouvert;
     for(let m=moisDepart;m<=12;m++){
       if(restant<=0.01)break;
+      if(moisCouvertParExcel(m))continue;
       const moisKey=`2026-${String(m).padStart(2,'0')}`;
       if(d.historique.some(h=>h.mois===moisKey))continue;
       const montantEcheance=Math.min(mens,restant);
@@ -3792,7 +3852,7 @@ async function airtableLoadAll(){
         montant:parseFloat(f.Montant||0),
         taux:(f.Taux==='libre')?'libre':((f.Taux===0||f.Taux)?parseFloat(f.Taux):20),
         montantTVAManuel:parseFloat(f.MontantTVAManuel||0),dateEncaissement:f.DateEncaissementPrevue||'',
-        beneficiaire:f.Beneficiaire||'',verifieBanque:!!f.VerifieBanque,annonce:!!f.Annonce,recentDuplicate:!!f.RecentDuplicate,injectionPerso:!!f.InjectionPerso,ordre:(f.Ordre||f.Ordre===0)?f.Ordre:nextOrdre(),origine:f.Origine||'Manuel',chantierRef:f.ChantierRef||'',palier:f.Palier||'',propose:!!f.Propose});
+        beneficiaire:f.Beneficiaire||'',verifieBanque:!!f.VerifieBanque,annonce:!!f.Annonce,recentDuplicate:!!f.RecentDuplicate,injectionPerso:!!f.InjectionPerso,ordre:(f.Ordre||f.Ordre===0)?f.Ordre:nextOrdre(),origine:f.Origine||'Manuel',chantierRef:f.ChantierRef||'',palier:f.Palier||'',sourceExcel:f.SourceExcel||'',propose:!!f.Propose});
     });
     for(let mm=1;mm<=12;mm++)SERVICES.forEach(s=>(data[mm][s.code]||[]).forEach(op=>{if(op.ordre>__ordreSeq)__ordreSeq=op.ordre;}));
 
@@ -3964,6 +4024,7 @@ async function airtableSaveAll(){
         MontantTVAManuel:parseFloat(op.montantTVAManuel||0),DateEncaissementPrevue:op.dateEncaissement||null,
         Beneficiaire:op.beneficiaire||'',VerifieBanque:!!op.verifieBanque,Annonce:!!op.annonce,RecentDuplicate:!!op.recentDuplicate,InjectionPerso:!!op.injectionPerso,Ordre:op.ordre||0,Origine:op.origine||'Manuel',ChantierRef:op.chantierRef||'',
         ...((palierOk.mouvements && op.palier)?{Palier:op.palier}:{}),
+        ...(op.sourceExcel?{SourceExcel:op.sourceExcel}:{}),
         ...((proposeOk && op.propose)?{Propose:true}:{})});
     }));
     let r=await safeSyncTable(AT_TABLES.mouvements, mouvFields, autoriserVidageMouvements);if(r.skipped)skippedTables.push('Mouvements');
