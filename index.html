@@ -388,10 +388,20 @@ const SERVICES=[
 
 let data={};
 let lsData={locataires:[],factures:{}};
-let dcData={
-  dettes:[],     // [{id,nom,credancier,montantTotal,montantPaye,mensualite,dateDebut,notes}]
-  charges:[]     // [{id,nom,type:'mensuelle'|'trimestrielle'|'annuelle',montant,mois:[],organisme,notes,historique:[{mois,paye,date}]}]
-};
+// Dettes et charges de l'année affichée : { dettes:[], charges:[] }. Chaque année a sa propre liste.
+// L'année est gardée dans Airtable au début des notes (« [2027] … ») ; sans mention = 2026.
+let dcParAnnee={};
+function dcDe(y){return dcParAnnee[y]||(dcParAnnee[y]={dettes:[],charges:[]});}
+let dcData=dcDe(2026);
+function dcTout(quoi){return Object.keys(dcParAnnee).map(Number).sort().flatMap(y=>dcParAnnee[y][quoi].map(x=>({...x,notes:y===2026?(x.notes||''):`[${y}] ${x.notes||''}`.trim()})));}
+function lireNotesAnnee(t){const m=/^\[(20\d\d)\]\s*/.exec(t||'');return m?{an:Number(m[1]),notes:t.slice(m[0].length)}:{an:2026,notes:t||''};}
+
+// Démarrage d'une nouvelle année : jusqu'au 1er janvier 2027, l'année 2027 s'affiche vide.
+// Les encaissements chantier déjà datés 2027 sont mis de côté (enReserve) : ils restent dans Airtable,
+// sont conservés à chaque sauvegarde, et réapparaissent tout seuls au chargement à partir du 1er janvier.
+let enReserve=[];
+function anneePasCommencee(y){return y>2026 && y>new Date().getFullYear();}
+
 
 // ══════════════════════════════════════════════
 // ANNÉES — un seul outil, un jeu de 12 mois par année.
@@ -405,7 +415,7 @@ function donnees(y){
   if(!parAnnee[y]){parAnnee[y]={};for(let m=1;m<=12;m++){parAnnee[y][m]={};SERVICES.forEach(s=>parAnnee[y][m][s.code]=[]);}}
   return parAnnee[y];
 }
-function viderDonnees(){parAnnee={};data=donnees(annee);}
+function viderDonnees(){parAnnee={};enReserve=[];data=donnees(annee);}
 function anneeDe(dateStr,defaut){
   const y=parseInt(String(dateStr||'').slice(0,4),10);
   return (y>=ANNEE_MIN && y<=ANNEE_MAX)?y:(defaut||annee);
@@ -416,8 +426,8 @@ function listeAnnees(){
 }
 // Exécute fn() comme si l'année y était affichée, puis revient à l'année en cours d'affichage
 function avecAnnee(y,fn){
-  const a=annee,d=data;annee=y;data=donnees(y);
-  try{return fn();}finally{annee=a;data=d;}
+  const a=annee,d=data,c=dcData;annee=y;data=donnees(y);dcData=dcDe(y);
+  try{return fn();}finally{annee=a;data=d;dcData=c;}
 }
 function cleMois(y,m){return `${y}-${String(m).padStart(2,'0')}`;}
 // Date valide même si le jour n'existe pas dans le mois (ex. le 30 → 28 février)
@@ -438,12 +448,12 @@ function majAnnee(){
   document.title='Trésorerie AEROGOMM '+annee;
 }
 function changerAnnee(y,sansRendu){
-  annee=y;data=donnees(y);dragOp=null;
+  annee=y;data=donnees(y);dcData=dcDe(y);dragOp=null;
   lsMonthKey=cleMois(y,parseInt(lsMonthKey.split('-')[1],10));
   if(importWorkbook)runImportParse();
   majAnnee();updateBadges();if(!sansRendu)render();
 }
-data=donnees(annee);
+data=donnees(annee);dcData=dcDe(annee);
 
 let view="annual"; // "annual"|"ls"|1..12
 let currentSvc="ALL";
@@ -861,7 +871,7 @@ function confirmImport(){
 let resetJusquA=6;
 let autoriserVidageMouvements=false; // laisse la prochaine sauvegarde vider Mouvements si tout a été effacé volontairement
 function sauvegardeSecurite(){
-  const p={_exporteLe:new Date().toISOString(),_parUtilisateur:currentUser||'',_tresorerie:parAnnee,_ls:lsData,_dettesCharges:dcData,_soldesFixes:soldesFixes,_tapis:projTapis};
+  const p={_exporteLe:new Date().toISOString(),_parUtilisateur:currentUser||'',_tresorerie:parAnnee,_ls:lsData,_dettesCharges:dcParAnnee,_enReserve:enReserve,_soldesFixes:soldesFixes,_tapis:projTapis};
   const d=new Date(),pad=n=>String(n).padStart(2,'0');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:'application/json'}));
@@ -1418,7 +1428,7 @@ function renderMonth(m){
   document.getElementById("page-content").innerHTML=`
   ${barreLecture(m,ops)}
   <div class="titre-mois"><div class="page-title">${mn} ${annee}</div><button class="btn btn-primary" onclick="ouvrirLecture()">⛶ Plein écran</button></div>
-  <div class="page-sub">${ops.length} opération(s) saisie(s)</div>
+  <div class="page-sub">${ops.length} opération(s) saisie(s)${anneePasCommencee(annee)?` · ${annee} démarre vide. La fiche de Carole et les encaissements chantier prévus arriveront à partir du 1er janvier ${annee}.`:''}</div>
   ${lsAlert.length>0?`<div class="fact-alert">🏠 &nbsp;<strong>${lsAlert.length} loyer(s) LS en attente</strong> — <a href="#" onclick="switchView('ls',document.querySelector('.ls-btn'));return false" style="color:var(--ls)">Aller au tableau LS →</a></div>`:''}
   <div class="stats-bar">
     <div class="stat-card"><div class="stat-label">Entrées</div><div class="stat-value positive">${fmt(totE)}</div></div>
@@ -1796,7 +1806,7 @@ function soldeDebutMois(m){
   const ancre=moisAncre(m);
   const depart=ancre||1;
   // Janvier sans solde fixé : on repart de la fin de décembre de l'année précédente.
-  let solde=ancre?parseFloat(soldesFixes[cleSolde(ancre)])||0:(annee>ANNEE_MIN?avecAnnee(annee-1,()=>soldeDebutMois(13)):0);
+  let solde=ancre?parseFloat(soldesFixes[cleSolde(ancre)])||0:(annee>ANNEE_MIN&&!anneePasCommencee(annee)?avecAnnee(annee-1,()=>soldeDebutMois(13)):0);
   for(let mm=depart;mm<m;mm++){
     SERVICES.forEach(s=>(data[mm][s.code]||[]).forEach(op=>{
       if(encaissementReelChantier(op,mm))return; // déjà compté avec l'encaissement réel de la fiche
@@ -2238,7 +2248,7 @@ function debutMoisAjuste(m,sansProposes){
   let s=soldeDebutMois(m);
   if(!sansProposes)return s;
   const depart=moisAncre(m)||1;
-  if(!moisAncre(m) && annee>ANNEE_MIN)s+=avecAnnee(annee-1,()=>debutMoisAjuste(13,true)-soldeDebutMois(13));
+  if(!moisAncre(m) && annee>ANNEE_MIN && !anneePasCommencee(annee))s+=avecAnnee(annee-1,()=>debutMoisAjuste(13,true)-soldeDebutMois(13));
   for(let mm=depart;mm<m;mm++)SERVICES.forEach(sv=>(data[mm][sv.code]||[]).forEach(o=>{if(o.propose)s+=(o.type==='E'?-o.montant:o.montant);}));
   return s;
 }
@@ -2397,7 +2407,7 @@ function renderProjection(){
   const proposesTous=toutesOpsAnnee(false).filter(o=>o.propose);
   const aujourdhui=new Date();
   const lundi0=lundiDe(aujourdhui);lundi0.setDate(lundi0.getDate()+projDecalage*7);
-  const finAnnee=`${listeAnnees().pop()}-12-31`;
+  const finAnnee=`${listeAnnees().filter(y=>!anneePasCommencee(y)).pop()}-12-31`;
   const semaines=[];
   for(let i=0;i<projNbSemaines;i++){
     const deb=new Date(lundi0);deb.setDate(deb.getDate()+i*7);
@@ -2446,7 +2456,7 @@ function renderProjection(){
   </div>`;
 
   if(!semaines.length){
-    h+=`<div class="empty-state"><div class="empty-icon">📭</div>Aucune semaine à afficher (au-delà de décembre ${listeAnnees().pop()})</div>`;
+    h+=`<div class="empty-state"><div class="empty-icon">📭</div>Aucune semaine à afficher (au-delà du ${finAnnee.split('-').reverse().join('/')})</div>`;
     document.getElementById('page-content').innerHTML=h;return;
   }
 
@@ -2507,7 +2517,7 @@ function renderProjection(){
 }
 
 function exportData(){
-  const p={_tresorerie:parAnnee,_ls:lsData};
+  const p={_tresorerie:parAnnee,_enReserve:enReserve,_ls:lsData};
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:"application/json"}));
   a.download="tresorerie.json";a.click();
@@ -3361,7 +3371,7 @@ async function saveHistorique(){
 // ══════════════════════════════════════════════
 function ccReservoirSolde(){
   let solde=0;
-  listeAnnees().filter(y=>y<=annee).forEach(y=>{for(let m=1;m<=12;m++){
+  listeAnnees().filter(y=>anneePasCommencee(annee)?y===annee:y<=annee).forEach(y=>{for(let m=1;m<=12;m++){
     (donnees(y)[m]['CC']||[]).forEach(op=>{
       if(op.injectionPerso)return; // argent personnel externe, sans lien avec le cycle retrait/réinjection du réservoir
       solde += op.type==='D' ? op.montant : -op.montant; // D = retrait vers CC (réservoir monte), E = réinjection (réservoir descend)
@@ -3373,7 +3383,7 @@ function ccReservoirPersoSolde(){
   // Second réservoir, totalement séparé : ce que l'entreprise doit personnellement à David/Carole.
   // E (injection perso, argent apporté) augmente la dette ; D (retrait perso, remboursement) la réduit.
   let solde=0;
-  listeAnnees().filter(y=>y<=annee).forEach(y=>{for(let m=1;m<=12;m++){
+  listeAnnees().filter(y=>anneePasCommencee(annee)?y===annee:y<=annee).forEach(y=>{for(let m=1;m<=12;m++){
     (donnees(y)[m]['CC']||[]).forEach(op=>{
       if(!op.injectionPerso)return;
       solde += op.type==='E' ? op.montant : -op.montant;
@@ -3489,6 +3499,7 @@ function svcOfChantier(f){
 }
 
 function computeMargeMonth(m, chantiers, avoirs){
+  if(anneePasCommencee(annee)){chantiers=[];avoirs=[];}
   const hasChantierFacture=(chantiers||[]).some(r=>{
     const f=r.fields;
     if(!f.DateFacture||!f.MontantFacture)return false;
@@ -3900,7 +3911,7 @@ function submitFactureFournisseur(){
 
   if(recurrent){
     const moisKey=cleMois(an,m);
-    dcData.charges.push({
+    dcDe(an).charges.push({
       id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),
       nom:lib, organisme:beneficiaire||'', type:'mensuelle', montant:amt,
       flux:ffFlux, service:svc, palier,
@@ -3912,7 +3923,7 @@ function submitFactureFournisseur(){
   if(estDette){
     const totalInput=parseFloat(document.getElementById('ff-dette-total').value);
     const mensInput=parseFloat(document.getElementById('ff-dette-mens').value)||0;
-    dcData.dettes.push({
+    dcDe(an).dettes.push({
       id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),
       nom:lib, credancier:beneficiaire||'',
       montantTotal:(totalInput&&totalInput>0)?totalInput:amt,
@@ -3991,8 +4002,12 @@ async function atCreateAll(table, fieldsArray){
 }
 
 // -- Toutes les lignes, toutes années confondues (chargement, sauvegarde, contrôles) --
+function rangerLigne(op,y,m,svc){
+  if(op.origine==='Chantier' && anneePasCommencee(y))enReserve.push({op,y,m,svc});
+  else donnees(y)[m][svc].push(op);
+}
 function toutesLesLignes(){
-  const out=[];
+  const out=enReserve.slice();
   Object.keys(parAnnee).map(Number).sort().forEach(y=>{for(let m=1;m<=12;m++)SERVICES.forEach(s=>(parAnnee[y][m][s.code]||[]).forEach(op=>out.push({op,y,m,svc:s.code})));});
   return out;
 }
@@ -4010,11 +4025,12 @@ async function airtableLoadAll(){
       const f=r.fields,m=parseInt(f.Mois,10),svc=f.Service;
       const cible=donnees(anneeDe(isValidDateStr(f.DateEncaissementPrevue)?f.DateEncaissementPrevue:f.Date,ANNEE_MIN));
       if(!m||!svc||!cible[m]||!cible[m][svc])return;
-      cible[m][svc].push({id:r.id,date:f.Date||'',libelle:f.Libelle||'',type:f.Type||'E',
+      const ligne=({id:r.id,date:f.Date||'',libelle:f.Libelle||'',type:f.Type||'E',
         montant:parseFloat(f.Montant||0),
         taux:(f.Taux==='libre')?'libre':((f.Taux===0||f.Taux)?parseFloat(f.Taux):20),
         montantTVAManuel:parseFloat(f.MontantTVAManuel||0),dateEncaissement:f.DateEncaissementPrevue||'',
         beneficiaire:f.Beneficiaire||'',verifieBanque:!!f.VerifieBanque,annonce:!!f.Annonce,recentDuplicate:!!f.RecentDuplicate,injectionPerso:!!f.InjectionPerso,ordre:(f.Ordre||f.Ordre===0)?f.Ordre:nextOrdre(),origine:f.Origine||'Manuel',chantierRef:f.ChantierRef||'',palier:f.Palier||'',sourceExcel:f.SourceExcel||'',propose:!!f.Propose});
+      rangerLigne(ligne,anneeDe(refDate(ligne),ANNEE_MIN),m,svc);
     });
     toutesLesLignes().forEach(({op})=>{if(op.ordre>__ordreSeq)__ordreSeq=op.ordre;});
 
@@ -4037,23 +4053,24 @@ async function airtableLoadAll(){
         montant:parseFloat(f.Montant||0),statut:f.Statut||'pending',dateEncaissement:f.DateEncaissement||null});
     });
 
-    dcData.dettes=[];
+    dcParAnnee={};dcData=dcDe(annee);
     const dets=await atGetAll(AT_TABLES.dettes);
     dets.forEach(r=>{
       const f=r.fields;let dhist=[];
       try{dhist=JSON.parse(f.Historique||'[]');}catch(e){dhist=[];}
-      dcData.dettes.push({id:r.id,nom:f.Nom||'',credancier:f.Creancier||'',
+      const na=lireNotesAnnee(f.Notes);
+      dcDe(na.an).dettes.push({id:r.id,nom:f.Nom||'',credancier:f.Creancier||'',
         montantTotal:parseFloat(f.MontantTotal||0),montantPaye:parseFloat(f.MontantPaye||0),
-        mensualite:parseFloat(f.Mensualite||0),dateDebut:f.DateDebut||'',notes:f.Notes||'',palier:f.Palier||'',historique:dhist});
+        mensualite:parseFloat(f.Mensualite||0),dateDebut:f.DateDebut||'',notes:na.notes,palier:f.Palier||'',historique:dhist});
     });
 
-    dcData.charges=[];
     const chgs=await atGetAll(AT_TABLES.charges);
     chgs.forEach(r=>{
       const f=r.fields;let hist=[];
       try{hist=JSON.parse(f.Historique||'[]');}catch(e){hist=[];}
-      dcData.charges.push({id:r.id,nom:f.Nom||'',type:f.Type||'mensuelle',
-        montant:parseFloat(f.Montant||0),organisme:f.Organisme||'',notes:f.Notes||'',
+      const na=lireNotesAnnee(f.Notes);
+      dcDe(na.an).charges.push({id:r.id,nom:f.Nom||'',type:f.Type||'mensuelle',
+        montant:parseFloat(f.Montant||0),organisme:f.Organisme||'',notes:na.notes,
         flux:f.Flux||'D',service:f.Service||'FG',palier:f.Palier||'',historique:hist});
     });
 
@@ -4201,8 +4218,8 @@ async function airtableSaveAll(){
     // pour qu'une colonne manquante ne fasse jamais échouer (ni doublonner) la sauvegarde.
     const palierUtilise={
       mouvements:toutesLesLignes().some(({op})=>op.palier),
-      charges:dcData.charges.some(c=>c.palier),
-      dettes:dcData.dettes.some(d=>d.palier)
+      charges:dcTout('charges').some(c=>c.palier),
+      dettes:dcTout('dettes').some(d=>d.palier)
     };
     const proposeUtilise=toutesLesLignes().some(({op})=>op.propose);
     const proposeOk=proposeUtilise?await atFieldExists(AT_TABLES.mouvements,'Propose'):false;
@@ -4243,14 +4260,14 @@ async function airtableSaveAll(){
     });
     r=await safeSyncTable(AT_TABLES.factures, facFields);if(r.skipped)skippedTables.push('Factures');
 
-    const detFields=dcData.dettes.map(d=>({Nom:d.nom,Creancier:d.credancier||'',
+    const detFields=dcTout('dettes').map(d=>({Nom:d.nom,Creancier:d.credancier||'',
       MontantTotal:parseFloat(d.montantTotal||0),MontantPaye:parseFloat(d.montantPaye||0),
       Mensualite:parseFloat(d.mensualite||0),DateDebut:d.dateDebut||null,Notes:d.notes||'',
       Historique:JSON.stringify(d.historique||[]),
       ...((palierOk.dettes && d.palier)?{Palier:d.palier}:{})}));
     r=await safeSyncTable(AT_TABLES.dettes, detFields);if(r.skipped)skippedTables.push('Dettes');
 
-    const chgFields=dcData.charges.map(c=>({Nom:c.nom,Type:c.type,Montant:parseFloat(c.montant||0),
+    const chgFields=dcTout('charges').map(c=>({Nom:c.nom,Type:c.type,Montant:parseFloat(c.montant||0),
       Organisme:c.organisme||'',Notes:c.notes||'',Flux:c.flux||'D',Service:c.service||'FG',
       Historique:JSON.stringify(c.historique||[]),
       ...((palierOk.charges && c.palier)?{Palier:c.palier}:{})}));
@@ -4330,9 +4347,9 @@ async function syncChantiers(){
         if(!chantierRefAlreadyImported(ref)){
           const mm=parseInt((f.DateAcompte+'').split('-')[1],10), cible=donnees(anneeDe(f.DateAcompte,ANNEE_MIN));
           if(mm>=1&&mm<=12&&!moisImporte(cible,mm)){
-            cible[mm][svc].push({id:'new_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
+            rangerLigne({id:'new_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
               date:f.DateAcompte,libelle:`Acompte chantier — ${entreprise}`,type:'E',
-              montant:parseFloat(f.Acompte),ordre:nextOrdre(),origine:'Chantier',chantierRef:ref});
+              montant:parseFloat(f.Acompte),ordre:nextOrdre(),origine:'Chantier',chantierRef:ref},anneeDe(f.DateAcompte,ANNEE_MIN),mm,svc);
             added++;
           }
         }
@@ -4342,9 +4359,9 @@ async function syncChantiers(){
         if(!chantierRefAlreadyImported(ref)){
           const mm=parseInt((f.DateFacture+'').split('-')[1],10), cible=donnees(anneeDe(f.DateFacture,ANNEE_MIN));
           if(mm>=1&&mm<=12&&!moisImporte(cible,mm)){
-            cible[mm][svc].push({id:'new_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
+            rangerLigne({id:'new_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
               date:f.DateFacture,libelle:`Solde chantier — ${entreprise}`,type:'E',
-              montant:parseFloat(f.MontantFacture),ordre:nextOrdre(),origine:'Chantier',chantierRef:ref});
+              montant:parseFloat(f.MontantFacture),ordre:nextOrdre(),origine:'Chantier',chantierRef:ref},anneeDe(f.DateFacture,ANNEE_MIN),mm,svc);
             added++;
           }
         }
