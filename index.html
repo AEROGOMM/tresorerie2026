@@ -400,7 +400,6 @@ let lsData={locataires:[],factures:{}};
 let dcParAnnee={};
 function dcDe(y){return dcParAnnee[y]||(dcParAnnee[y]={dettes:[],charges:[]});}
 let dcData=dcDe(2026);
-function dcTout(quoi){return Object.keys(dcParAnnee).map(Number).sort().flatMap(y=>dcParAnnee[y][quoi].map(x=>({...x,notes:y===2026?(x.notes||''):`[${y}] ${x.notes||''}`.trim()})));}
 function lireNotesAnnee(t){const m=/^\[(20\d\d)\]\s*/.exec(t||'');return m?{an:Number(m[1]),notes:t.slice(m[0].length)}:{an:2026,notes:t||''};}
 
 // Démarrage d'une nouvelle année : jusqu'au 1er janvier 2027, l'année 2027 s'affiche vide.
@@ -4021,6 +4020,8 @@ async function airtableLoadAll(){
   if(airtableState.syncing)return;
   airtableState.syncing=true;
   atSetStatus('warn','Chargement depuis Airtable...');
+  chargementOk=false;suivi={};
+  const liens=new Map();
   try{
     viderDonnees();
 
@@ -4034,6 +4035,7 @@ async function airtableLoadAll(){
         taux:(f.Taux==='libre')?'libre':((f.Taux===0||f.Taux)?parseFloat(f.Taux):20),
         montantTVAManuel:parseFloat(f.MontantTVAManuel||0),dateEncaissement:f.DateEncaissementPrevue||'',
         beneficiaire:f.Beneficiaire||'',verifieBanque:!!f.VerifieBanque,annonce:!!f.Annonce,recentDuplicate:!!f.RecentDuplicate,injectionPerso:!!f.InjectionPerso,ordre:(f.Ordre||f.Ordre===0)?f.Ordre:nextOrdre(),origine:f.Origine||'Manuel',chantierRef:f.ChantierRef||'',palier:f.Palier||'',sourceExcel:f.SourceExcel||'',propose:!!f.Propose});
+      liens.set(ligne,r.id);
       rangerLigne(ligne,anneeDe(refDate(ligne),ANNEE_MIN),m,svc);
     });
     toutesLesLignes().forEach(({op})=>{if(op.ordre>__ordreSeq)__ordreSeq=op.ordre;});
@@ -4042,9 +4044,10 @@ async function airtableLoadAll(){
     const locs=await atGetAll(AT_TABLES.locataires);
     locs.forEach(r=>{
       const f=r.fields;
-      lsData.locataires.push({id:f.LocalId||r.id,nom:f.Nom||'',site:f.Site||'',
+      const loc=({id:f.LocalId||r.id,nom:f.Nom||'',site:f.Site||'',
         loyer15:parseFloat(f.Loyer15||0),loyer25:parseFloat(f.Loyer25||0),
         dateEntree:f.DateEntree||'',dateSortie:f.DateSortie||'',actif:!!f.Actif,notes:f.Notes||''});
+      liens.set(loc,r.id);lsData.locataires.push(loc);
     });
 
     lsData.factures={};
@@ -4053,8 +4056,9 @@ async function airtableLoadAll(){
       const f=r.fields,locId=f.LocataireId;if(!locId)return;
       if(!lsData.factures[locId])lsData.factures[locId]={};
       if(!lsData.factures[locId][f.MoisKey])lsData.factures[locId][f.MoisKey]=[];
-      lsData.factures[locId][f.MoisKey].push({echeance:parseInt(f.Echeance,10),
+      const fac=({echeance:parseInt(f.Echeance,10),
         montant:parseFloat(f.Montant||0),statut:f.Statut||'pending',dateEncaissement:f.DateEncaissement||null});
+      liens.set(fac,r.id);lsData.factures[locId][f.MoisKey].push(fac);
     });
 
     dcParAnnee={};dcData=dcDe(annee);
@@ -4063,9 +4067,10 @@ async function airtableLoadAll(){
       const f=r.fields;let dhist=[];
       try{dhist=JSON.parse(f.Historique||'[]');}catch(e){dhist=[];}
       const na=lireNotesAnnee(f.Notes);
-      dcDe(na.an).dettes.push({id:r.id,nom:f.Nom||'',credancier:f.Creancier||'',
+      const dette=({id:r.id,nom:f.Nom||'',credancier:f.Creancier||'',
         montantTotal:parseFloat(f.MontantTotal||0),montantPaye:parseFloat(f.MontantPaye||0),
         mensualite:parseFloat(f.Mensualite||0),dateDebut:f.DateDebut||'',notes:na.notes,palier:f.Palier||'',historique:dhist});
+      liens.set(dette,r.id);dcDe(na.an).dettes.push(dette);
     });
 
     const chgs=await atGetAll(AT_TABLES.charges);
@@ -4073,9 +4078,10 @@ async function airtableLoadAll(){
       const f=r.fields;let hist=[];
       try{hist=JSON.parse(f.Historique||'[]');}catch(e){hist=[];}
       const na=lireNotesAnnee(f.Notes);
-      dcDe(na.an).charges.push({id:r.id,nom:f.Nom||'',type:f.Type||'mensuelle',
+      const charge=({id:r.id,nom:f.Nom||'',type:f.Type||'mensuelle',
         montant:parseFloat(f.Montant||0),organisme:f.Organisme||'',notes:na.notes,
         flux:f.Flux||'D',service:f.Service||'FG',palier:f.Palier||'',historique:hist});
+      liens.set(charge,r.id);dcDe(na.an).charges.push(charge);
     });
 
     // Tapis de sécurité commun (colonne "Tapis" de Tresorerie_Session, si elle existe)
@@ -4096,6 +4102,7 @@ async function airtableLoadAll(){
       await atCreateAll(AT_TABLES.collaborateurs, collaborateurs.map(n=>({Nom:n})));
     }
 
+    memoriserChargement(liens);
     majAnnee();updateBadges();render();
     atSetStatus('ok','Données chargées depuis Airtable',new Date().toLocaleTimeString('fr-FR'));
     notify('Données Airtable chargées','success');
@@ -4106,56 +4113,118 @@ async function airtableLoadAll(){
   airtableState.syncing=false;
 }
 
-// -- Sauvegarde complète vers Airtable (purge + recréation de chaque table) --
-async function safeSyncTable(table, newFieldsArray, autoriserVide){
-  // Sécurité anti-perte de données, en deux temps :
-  // 1) Si les données locales sont vides mais qu'Airtable contient déjà des enregistrements,
-  //    on REFUSE de synchroniser (ça éviterait sinon d'écraser de vraies données si le
-  //    chargement local a échoué ou est incomplet — cause probable de la remise à zéro).
-  // 2) Sinon, on crée d'abord les nouvelles lignes, et on ne supprime les anciennes
-  //    QUE si la création a réussi.
-  const existing = await atGetAll(table);
-  const existingIds = existing.map(r=>r.id);
-  if(newFieldsArray.length===0 && existingIds.length>0 && !autoriserVide){
-    return {skipped:true, table};
-  }
-  if(newFieldsArray.length) await atCreateAll(table, newFieldsArray);
-  if(existingIds.length) await atDeleteAll(table, existingIds);
-  return {skipped:false, table};
+// ══════════════════════════════════════════════
+// SAUVEGARDE PAR DIFFÉRENCE
+// Au chargement, on mémorise chaque ligne (son identifiant Airtable + son contenu). À la sauvegarde, on
+// n'envoie que les lignes ajoutées, les colonnes modifiées et les suppressions faites sur cet appareil.
+// Une sauvegarde interrompue ne crée donc plus de doublons, et les lignes ajoutées ailleurs sont respectées.
+// ══════════════════════════════════════════════
+let suivi={};            // { table: Map(objet → {id, champs}) }
+let chargementOk=false;  // tant que tout n'a pas été lu, on refuse de sauvegarder
+let reglagesSuivis='';
+function suiviDe(cle){return suivi[cle]||(suivi[cle]=new Map());}
+// Liste, pour chaque table, des lignes locales et de leur contenu tel qu'il doit être dans Airtable
+function lignesLocales(){
+  const fac=[];
+  Object.keys(lsData.factures).forEach(locId=>Object.keys(lsData.factures[locId]).forEach(mKey=>
+    (lsData.factures[locId][mKey]||[]).forEach(f=>fac.push({obj:f,champs:{LocataireId:locId,MoisKey:mKey,Echeance:f.echeance,
+      Montant:f.montant,Statut:f.statut,DateEncaissement:f.dateEncaissement||null}}))));
+  const dc=quoi=>Object.keys(dcParAnnee).map(Number).sort().flatMap(y=>dcParAnnee[y][quoi].map(x=>({x,notes:y===2026?(x.notes||''):`[${y}] ${x.notes||''}`.trim()})));
+  return {
+    mouvements:toutesLesLignes().map(({op,m,svc})=>({obj:op,champs:{Mois:m,Service:svc,Date:op.date||null,Libelle:op.libelle||'',
+      Type:op.type,Montant:op.montant,Taux:String((op.taux===0||op.taux)?op.taux:20),
+      MontantTVAManuel:parseFloat(op.montantTVAManuel||0),DateEncaissementPrevue:op.dateEncaissement||null,
+      Beneficiaire:op.beneficiaire||'',VerifieBanque:!!op.verifieBanque,Annonce:!!op.annonce,RecentDuplicate:!!op.recentDuplicate,
+      InjectionPerso:!!op.injectionPerso,Ordre:op.ordre||0,Origine:op.origine||'Manuel',ChantierRef:op.chantierRef||'',
+      Palier:op.palier||'',SourceExcel:op.sourceExcel||'',Propose:!!op.propose}})),
+    locataires:lsData.locataires.map(l=>({obj:l,champs:{LocalId:l.id,Nom:l.nom,Site:l.site||'',
+      Loyer15:parseFloat(l.loyer15||0),Loyer25:parseFloat(l.loyer25||0),
+      DateEntree:l.dateEntree||null,DateSortie:l.dateSortie||null,Actif:!!l.actif,Notes:l.notes||''}})),
+    factures:fac,
+    dettes:dc('dettes').map(({x:d,notes})=>({obj:d,champs:{Nom:d.nom,Creancier:d.credancier||'',
+      MontantTotal:parseFloat(d.montantTotal||0),MontantPaye:parseFloat(d.montantPaye||0),
+      Mensualite:parseFloat(d.mensualite||0),DateDebut:d.dateDebut||null,Notes:notes,
+      Historique:JSON.stringify(d.historique||[]),Palier:d.palier||''}})),
+    charges:dc('charges').map(({x:c,notes})=>({obj:c,champs:{Nom:c.nom,Type:c.type,Montant:parseFloat(c.montant||0),
+      Organisme:c.organisme||'',Notes:notes,Flux:c.flux||'D',Service:c.service||'FG',
+      Historique:JSON.stringify(c.historique||[]),Palier:c.palier||''}}))
+  };
 }
-
-// -- Sauvegarde des Mouvements en respectant la synchro de la fiche Google de Carole --
-// Les lignes Origine = Excel appartiennent à la synchro (12h / 17h30) : la sauvegarde du CRM
-// (manuelle ou automatique toutes les 5 min) ne les recrée ni ne les supprime — elle met seulement
-// à jour le palier choisi dans le CRM — et ne réécrit jamais de [prévisionnel] dans un mois déjà
-// alimenté par la fiche. Ainsi un CRM resté ouvert pendant une synchro ne l'annule pas.
-async function syncMouvementsAvecExcel(mouvFields, autoriserVide){
-  const table=AT_TABLES.mouvements;
-  const existing=await atGetAll(table);
-  const excelExist=existing.filter(r=>r.fields.Origine==='Excel');
-  const autres=existing.filter(r=>r.fields.Origine!=='Excel');
-  const moisDe=f=>cleMois(anneeDe(isValidDateStr(f.DateEncaissementPrevue)?f.DateEncaissementPrevue:f.Date,ANNEE_MIN),parseInt(f.Mois,10));
-  const moisExcel=new Set(excelExist.map(r=>moisDe(r.fields)));
-  const aCreer=mouvFields.filter(f=>f.Origine!=='Excel' &&
-    !(moisExcel.has(moisDe(f)) && f.Origine==='Recurrent' && String(f.Libelle||'').indexOf('[prévisionnel]')>=0));
-  if(aCreer.length===0 && autres.length>0 && !autoriserVide) return {skipped:true, table};
-  const parSource={};
-  excelExist.forEach(r=>{if(r.fields.SourceExcel)parSource[r.fields.SourceExcel]=r;});
-  const patches=[];
-  mouvFields.forEach(f=>{
-    if(f.Origine!=='Excel' || !f.SourceExcel || !f.Palier)return;
-    const r=parSource[f.SourceExcel];
-    if(r && (r.fields.Palier||'')!==f.Palier)patches.push({id:r.id,fields:{Palier:f.Palier}});
+function reglagesActuels(){return JSON.stringify([projTapis,soldesFixes]);}
+// À la fin du chargement : photographie de tout ce qui vient d'être lu. `liens` : Map(objet → id Airtable)
+function memoriserChargement(liens){
+  suivi={};
+  const loc=lignesLocales();
+  Object.keys(loc).forEach(cle=>loc[cle].forEach(({obj,champs})=>{const id=liens.get(obj);if(id)suiviDe(cle).set(obj,{id,champs});}));
+  reglagesSuivis=reglagesActuels();
+  chargementOk=true;
+}
+const estExcel=x=>x.champs.Origine==='Excel';
+// Ce qui a changé depuis le chargement ou la dernière sauvegarde
+function calculerDifferences(){
+  const loc=lignesLocales(), out={};let total=0;
+  const cleMoisChamps=c=>cleMois(anneeDe(isValidDateStr(c.DateEncaissementPrevue)?c.DateEncaissementPrevue:c.Date,ANNEE_MIN),c.Mois);
+  const moisExcel=new Set(loc.mouvements.filter(estExcel).map(x=>cleMoisChamps(x.champs)));
+  Object.keys(loc).forEach(cle=>{
+    const S=suiviDe(cle), vus=new Set(), ajouts=[], modifs=[], retraits=[];
+    loc[cle].forEach(l=>{
+      const t=S.get(l.obj);
+      if(cle==='mouvements'){
+        if(estExcel(l)){
+          // Ligne de la fiche de Carole : la synchro en est propriétaire, le CRM n'enregistre que le palier
+          vus.add(l.obj);
+          if(t && l.champs.Palier!==t.champs.Palier)modifs.push({l,t,diff:{Palier:l.champs.Palier}});
+          return;
+        }
+        // Pas de [prévisionnel] dans un mois déjà alimenté par la fiche
+        if(l.champs.Origine==='Recurrent' && l.champs.Libelle.includes('[prévisionnel]') && moisExcel.has(cleMoisChamps(l.champs)))return;
+      }
+      vus.add(l.obj);
+      if(!t){ajouts.push(l);return;}
+      const diff={};
+      Object.keys(l.champs).forEach(k=>{if(l.champs[k]!==t.champs[k])diff[k]=l.champs[k];});
+      if(Object.keys(diff).length)modifs.push({l,t,diff});
+    });
+    S.forEach((t,obj)=>{if(!vus.has(obj) && !(cle==='mouvements' && estExcel(t)))retraits.push({obj,t});});
+    out[cle]={ajouts,modifs,retraits,nbLocal:loc[cle].length};
+    total+=ajouts.length+modifs.length+retraits.length;
   });
-  if(aCreer.length) await atCreateAll(table, aCreer);
-  if(autres.length) await atDeleteAll(table, autres.map(r=>r.id));
-  for(let i=0;i<patches.length;i+=10){
-    const res=await fetch(`https://api.airtable.com/v0/${airtableState.base}/${encodeURIComponent(table)}`,
-      {method:'PATCH',headers:{Authorization:'Bearer '+airtableState.token,'Content-Type':'application/json'},
-       body:JSON.stringify({records:patches.slice(i,i+10),typecast:true})});
-    if(!res.ok && res.status!==404) throw new Error(table+' (palier) : '+await atExtractError(res));
+  return {tables:out,total,reglages:reglagesActuels()!==reglagesSuivis};
+}
+async function atEnvoyer(methode,table,suffixe,corps){
+  for(let essai=0;;essai++){
+    const res=await fetch(`https://api.airtable.com/v0/${airtableState.base}/${encodeURIComponent(table)}${suffixe}`,
+      {method:methode,headers:{Authorization:'Bearer '+airtableState.token,'Content-Type':'application/json'},...(corps?{body:JSON.stringify(corps)}:{})});
+    if(res.ok)return res.json();
+    if(res.status===429 && essai<3){atSetStatus('warn','Airtable demande une pause de 30 secondes…');await new Promise(r=>setTimeout(r,30000));continue;}
+    const err=new Error(table+' : '+await atExtractError(res));err.status=res.status;throw err;
   }
-  return {skipped:false, table, attendu:aCreer.length+excelExist.length};
+}
+const paquets=(l,n)=>{const o=[];for(let i=0;i<l.length;i+=n)o.push(l.slice(i,i+n));return o;};
+async function envoyerDifferences(cle,d,colonnesAbsentes){
+  const table=AT_TABLES[cle], S=suiviDe(cle);
+  const net=c=>{const o={...c};colonnesAbsentes.forEach(k=>delete o[k]);return o;};
+  const netAjout=c=>{const o=net(c);Object.keys(o).forEach(k=>{if(o[k]===''||o[k]===null||o[k]===false)delete o[k];});return o;};
+  // 1) ajouts : l'identifiant est mémorisé paquet par paquet, donc rien n'est renvoyé deux fois après une coupure
+  for(const p of paquets(d.ajouts,10)){
+    const j=await atEnvoyer('POST',table,'',{records:p.map(l=>({fields:netAjout(l.champs)})),typecast:true});
+    p.forEach((l,i)=>S.set(l.obj,{id:j.records[i].id,champs:l.champs}));
+  }
+  // 2) modifications : seulement les colonnes changées
+  for(const p of paquets(d.modifs,10)){
+    const envoi=p.map(x=>({id:x.t.id,fields:net(x.diff)})).filter(r=>Object.keys(r.fields).length);
+    try{ if(envoi.length)await atEnvoyer('PATCH',table,'',{records:envoi,typecast:true}); }
+    catch(e){
+      if(e.status===404||e.status===403||/ROW_DOES_NOT_EXIST|NOT_FOUND/.test(e.message)){const x=new Error('des lignes ont été remplacées depuis un autre appareil');x.recharger=true;throw x;}
+      throw e;
+    }
+    p.forEach(x=>S.set(x.l.obj,{id:x.t.id,champs:{...x.t.champs,...x.diff}}));
+  }
+  // 3) suppressions faites sur cet appareil
+  for(const p of paquets(d.retraits,10)){
+    await atDeleteAll(table,p.map(x=>x.t.id));
+    p.forEach(x=>S.delete(x.obj));
+  }
 }
 
 // -- Vérifie qu'une colonne existe dans une table Airtable (sans rien écrire) --
@@ -4200,132 +4269,75 @@ async function checkAndAcquireLock(){
     return {ok:true};
   }
 }
-async function airtableSaveAll(){
+async function airtableSaveAll(auto){
   if(!airtableState.token||!airtableState.base){notify('Configure Airtable d\'abord (⚙ Airtable)','error');return;}
   if(airtableState.syncing)return;
-  if(!currentUser){promptUserIdentity();notify('Indique qui tu es avant de sauvegarder','error');return;}
-  const lock=await checkAndAcquireLock();
-  if(!lock.ok){
-    if(lock.reason==='locked'){
-      atSetStatus('err',`⛔ Verrouillé par ${lock.holder} (encore ~${lock.minutes} min)`);
-      notify(`⛔ ${lock.holder} est en train d'utiliser Trésorerie (activité il y a moins de ${LOCK_MINUTES} min). Réessaie dans ~${lock.minutes} min pour éviter d'écraser son travail.`,'error');
-    }
+  if(!chargementOk){
+    if(!auto)notify('Les données n\'ont pas été entièrement chargées : recharge la page (Ctrl + F5) avant de sauvegarder.','error');
     return;
+  }
+  let diff=calculerDifferences();
+  if(!diff.total && !diff.reglages){
+    if(!auto){atSetStatus('ok','Tout est déjà enregistré',new Date().toLocaleTimeString('fr-FR'));notify('Rien de nouveau à enregistrer','success');}
+    return;
+  }
+  if(!currentUser){promptUserIdentity();notify('Indique qui tu es avant de sauvegarder','error');return;}
+  // Sécurité : jamais de vidage complet sans l'avoir demandé avec « Repartir de zéro »
+  if(diff.tables.mouvements.nbLocal===0 && suiviDe('mouvements').size>0 && !autoriserVidageMouvements){
+    notify('⚠️ Protection anti-perte : aucune opération à l\'écran alors qu\'Airtable en contient. Recharge la page.','error');return;
   }
   airtableState.syncing=true;
   const btn=document.getElementById('btn-at-save');
-  if(btn)btn.innerHTML='<span class="sync-spinner"></span> Sauvegarde...';
-  atSetStatus('warn','Sauvegarde en cours...');
-  const skippedTables=[];
   try{
-    // Paliers : la colonne "Palier" n'est envoyée que si elle existe dans Airtable,
-    // pour qu'une colonne manquante ne fasse jamais échouer (ni doublonner) la sauvegarde.
-    const palierUtilise={
-      mouvements:toutesLesLignes().some(({op})=>op.palier),
-      charges:dcTout('charges').some(c=>c.palier),
-      dettes:dcTout('dettes').some(d=>d.palier)
-    };
-    const proposeUtilise=toutesLesLignes().some(({op})=>op.propose);
-    const proposeOk=proposeUtilise?await atFieldExists(AT_TABLES.mouvements,'Propose'):false;
-    const palierOk={mouvements:false,charges:false,dettes:false};
-    const palierManquant=[];
-    for(const k of Object.keys(palierOk)){
-      if(!palierUtilise[k])continue;
-      palierOk[k]=await atFieldExists(AT_TABLES[k],'Palier');
-      if(!palierOk[k])palierManquant.push(AT_TABLES[k]);
+    const lock=await checkAndAcquireLock();
+    if(!lock.ok){
+      if(lock.reason==='locked'){
+        atSetStatus('err',`⛔ Verrouillé par ${lock.holder} (encore ~${lock.minutes} min)`);
+        notify(`⛔ ${lock.holder} vient d'enregistrer (il y a moins de ${LOCK_MINUTES} min). Réessaie dans ~${lock.minutes} min.`,'error');
+      }
+      return;
     }
-    let mouvFields=[];
-    toutesLesLignes().forEach(({op,m,svc})=>{
-      mouvFields.push({Mois:m,Service:svc,Date:op.date||'',Libelle:op.libelle||'',
-        Type:op.type,Montant:op.montant,Taux:String((op.taux===0||op.taux)?op.taux:20),
-        MontantTVAManuel:parseFloat(op.montantTVAManuel||0),DateEncaissementPrevue:op.dateEncaissement||null,
-        Beneficiaire:op.beneficiaire||'',VerifieBanque:!!op.verifieBanque,Annonce:!!op.annonce,RecentDuplicate:!!op.recentDuplicate,InjectionPerso:!!op.injectionPerso,Ordre:op.ordre||0,Origine:op.origine||'Manuel',ChantierRef:op.chantierRef||'',
-        ...((palierOk.mouvements && op.palier)?{Palier:op.palier}:{}),
-        ...(op.sourceExcel?{SourceExcel:op.sourceExcel}:{}),
-        ...((proposeOk && op.propose)?{Propose:true}:{})});
-    });
-    let r=await syncMouvementsAvecExcel(mouvFields, autoriserVidageMouvements);if(r.skipped)skippedTables.push('Mouvements');
-    const attenduMouv=(r.attendu!=null)?r.attendu:mouvFields.length;
+    if(btn)btn.innerHTML='<span class="sync-spinner"></span> Sauvegarde...';
+    atSetStatus('warn','Sauvegarde en cours...');
+    diff=calculerDifferences();
+    // Colonne facultative : envoyée seulement si elle existe
+    const absentes=[];
+    const M=diff.tables.mouvements;
+    if([...M.ajouts.map(l=>l.champs),...M.modifs.map(x=>x.diff)].some(c=>c.Propose!==undefined)){
+      if(!await atFieldExists(AT_TABLES.mouvements,'Propose'))absentes.push('Propose');
+    }
+    let aj=0,mo=0,su=0;
+    for(const cle of ['mouvements','locataires','factures','dettes','charges']){
+      const d=diff.tables[cle];
+      await envoyerDifferences(cle,d,cle==='mouvements'?absentes:[]);
+      aj+=d.ajouts.length;mo+=d.modifs.length;su+=d.retraits.length;
+    }
     autoriserVidageMouvements=false;
-
-    const locFields=lsData.locataires.map(l=>({LocalId:l.id,Nom:l.nom,Site:l.site||'',
-      Loyer15:parseFloat(l.loyer15||0),Loyer25:parseFloat(l.loyer25||0),
-      DateEntree:l.dateEntree||null,DateSortie:l.dateSortie||null,Actif:!!l.actif,Notes:l.notes||''}));
-    r=await safeSyncTable(AT_TABLES.locataires, locFields);if(r.skipped)skippedTables.push('Locataires');
-
-    let facFields=[];
-    Object.keys(lsData.factures).forEach(locId=>{
-      Object.keys(lsData.factures[locId]).forEach(mKey=>{
-        (lsData.factures[locId][mKey]||[]).forEach(f=>{
-          facFields.push({LocataireId:locId,MoisKey:mKey,Echeance:f.echeance,
-            Montant:f.montant,Statut:f.statut,DateEncaissement:f.dateEncaissement||null});
-        });
-      });
-    });
-    r=await safeSyncTable(AT_TABLES.factures, facFields);if(r.skipped)skippedTables.push('Factures');
-
-    const detFields=dcTout('dettes').map(d=>({Nom:d.nom,Creancier:d.credancier||'',
-      MontantTotal:parseFloat(d.montantTotal||0),MontantPaye:parseFloat(d.montantPaye||0),
-      Mensualite:parseFloat(d.mensualite||0),DateDebut:d.dateDebut||null,Notes:d.notes||'',
-      Historique:JSON.stringify(d.historique||[]),
-      ...((palierOk.dettes && d.palier)?{Palier:d.palier}:{})}));
-    r=await safeSyncTable(AT_TABLES.dettes, detFields);if(r.skipped)skippedTables.push('Dettes');
-
-    const chgFields=dcTout('charges').map(c=>({Nom:c.nom,Type:c.type,Montant:parseFloat(c.montant||0),
-      Organisme:c.organisme||'',Notes:c.notes||'',Flux:c.flux||'D',Service:c.service||'FG',
-      Historique:JSON.stringify(c.historique||[]),
-      ...((palierOk.charges && c.palier)?{Palier:c.palier}:{})}));
-    r=await safeSyncTable(AT_TABLES.charges, chgFields);if(r.skipped)skippedTables.push('Charges');
-
-    const t=new Date().toLocaleTimeString('fr-FR');
-    if(skippedTables.length>0){
-      atSetStatus('warn',`Sauvegardé, mais ${skippedTables.join(', ')} ignoré(s) car vide(s) en local`,t);
-      notify(`⚠️ Protection anti-perte : ${skippedTables.join(', ')} n'a/ont pas été synchronisé(s) car vide(s) localement alors que des données existent sur Airtable. Recharge la page (🔄) avant de re-sauvegarder.`,'error');
-    } else {
-      // Vérification post-sauvegarde : on recompte réellement ce qu'il y a sur Airtable
-      // pour être sûr que la sauvegarde a vraiment abouti, plutôt que de faire confiance
-      // aveuglément à l'absence d'erreur.
-      atSetStatus('warn','Vérification de la sauvegarde...',t);
-      const verifMouv=await atGetAll(AT_TABLES.mouvements);
-      if(verifMouv.length!==attenduMouv){
-        atSetStatus('err',`⚠️ Incohérence détectée : ${attenduMouv} attendu(s) sur Mouvements, ${verifMouv.length} trouvé(s) sur Airtable`,t);
-        notify(`⚠️ La sauvegarde semble incomplète (${verifMouv.length}/${attenduMouv} lignes sur Airtable). Ne quitte pas la page — recharge (🔄) et resauvegarde.`,'error');
-      } else {
-        atSetStatus('ok','Sauvegardé et vérifié sur Airtable',t);
-        notify(`Sauvegardé sur Airtable — vérifié (${verifMouv.length} opération(s) confirmée(s))`,'success');
-      }
-    }
-    // Tapis commun : écrit dans la ligne unique de Tresorerie_Session (colonne "Tapis")
-    let tapisOk=true, soldesFixesOk=true;
-    try{
-      const champs={};
-      if(await atFieldExists(AT_TABLES.session,'Tapis')){ if(estValideur())champs.Tapis=projTapis; } else tapisOk=false;
-      if(await atFieldExists(AT_TABLES.session,'SoldesFixes')){ champs.SoldesFixes=JSON.stringify(soldesFixes); } else soldesFixesOk=false;
+    // Réglages communs (tapis, soldes de départ) dans la ligne unique de Tresorerie_Session
+    if(diff.reglages){
+      const avant=reglagesActuels();
+      const champs={SoldesFixes:JSON.stringify(soldesFixes)};
+      if(estValideur())champs.Tapis=projTapis;
       const sess=await atGetAll(AT_TABLES.session);
-      if(sess.length && Object.keys(champs).length){
-        await fetch(`https://api.airtable.com/v0/${airtableState.base}/${encodeURIComponent(AT_TABLES.session)}`,{
-          method:'PATCH',headers:{Authorization:'Bearer '+airtableState.token,'Content-Type':'application/json'},
-          body:JSON.stringify({records:[{id:sess[0].id,fields:champs}]})});
-      }
-    }catch(e){console.warn('Réglages communs non sauvegardés',e);}
-    if(!soldesFixesOk && Object.keys(soldesFixes).length){
-      setTimeout(()=>notify(`ℹ️ Soldes de départ fixés gardés sur cet appareil seulement : crée la colonne "SoldesFixes" (texte long) dans Tresorerie_Session pour les partager.`,'error'),9000);
+      if(sess.length){await atEnvoyer('PATCH',AT_TABLES.session,'',{records:[{id:sess[0].id,fields:champs}]});reglagesSuivis=avant;}
     }
-    if(proposeUtilise && !proposeOk){
-      setTimeout(()=>notify(`⚠️ Statut « Proposé » NON sauvegardé : crée la colonne "Propose" (case à cocher) dans Tresorerie_Mouvements puis resauvegarde.`,'error'),5000);
-    }
-    if(!tapisOk && estValideur()){
-      setTimeout(()=>notify(`ℹ️ Tapis gardé sur cet appareil seulement : crée la colonne "Tapis" (nombre) dans Tresorerie_Session pour le partager.`,'error'),7500);
-    }
-    if(palierManquant.length){
-      setTimeout(()=>notify(`⚠️ Paliers NON sauvegardés : la colonne "Palier" n'existe pas encore dans ${palierManquant.join(', ')}. Crée-la dans Airtable (texte sur une ligne) puis resauvegarde — le reste a bien été enregistré.`,'error'),2500);
-    }
+    const detail=[aj?`${aj} ajoutée(s)`:'',mo?`${mo} modifiée(s)`:'',su?`${su} supprimée(s)`:'',diff.reglages?'réglages':''].filter(Boolean).join(', ')||'à jour';
+    atSetStatus('ok','Sauvegardé sur Airtable — '+detail,new Date().toLocaleTimeString('fr-FR'));
+    notify('Sauvegardé sur Airtable : '+detail,'success');
+    if(absentes.length && M.ajouts.concat(M.modifs.map(x=>x.l)).some(l=>l.champs.Propose))
+      setTimeout(()=>notify(`⚠️ Statut « Proposé » NON sauvegardé : crée la colonne "Propose" (case à cocher) dans Tresorerie_Mouvements.`,'error'),5000);
   }catch(e){
-    atSetStatus('err','Erreur sauvegarde (rien n\'a été supprimé) : '+e.message);
-    notify('Erreur : '+e.message+' — aucune donnée existante supprimée','error');
+    if(e.recharger){
+      atSetStatus('err','⚠️ Sauvegarde arrêtée : '+e.message+'. Note tes dernières saisies, puis recharge la page (Ctrl + F5).');
+      notify('⚠️ '+e.message+'. Note tes dernières saisies, puis recharge la page.','error');
+    }else{
+      atSetStatus('err','Sauvegarde interrompue : '+e.message+' — clique à nouveau sur ☁ Sauvegarder');
+      notify('Sauvegarde interrompue : '+e.message+'. Ce qui est déjà parti ne sera pas renvoyé : clique à nouveau sur Sauvegarder.','error');
+    }
+  }finally{
+    if(btn)btn.innerHTML='☁ Sauvegarder';
+    airtableState.syncing=false;
   }
-  if(btn)btn.innerHTML='☁ Sauvegarder';
-  airtableState.syncing=false;
 }
 
 // -- Import automatique des acomptes/soldes depuis les chantiers acceptés --
@@ -4382,7 +4394,7 @@ async function syncChantiers(){
 
 // Auto-sauvegarde toutes les 5 minutes si configuré — jamais depuis un onglet
 // en arrière-plan, pour limiter les conflits si l'outil est ouvert ailleurs aussi.
-setInterval(()=>{if(!document.hidden && airtableState.token && airtableState.base && !airtableState.syncing) airtableSaveAll();}, 5*60*1000);
+setInterval(()=>{if(!document.hidden && airtableState.token && airtableState.base && !airtableState.syncing) airtableSaveAll(true);}, 5*60*1000);
 
 // Chargement automatique au démarrage si déjà configuré
 window.addEventListener('load',()=>{
