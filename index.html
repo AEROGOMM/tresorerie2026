@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Trésorerie AEROGOMM 2026</title>
+<title>Trésorerie AEROGOMM</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
@@ -27,6 +27,10 @@
     position:sticky;top:0;z-index:100;}
   .app-logo{font-size:16px;font-weight:800;letter-spacing:-.5px;}
   .app-logo span{color:var(--accent);}
+  .choix-annee{display:flex;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;}
+  .choix-annee button{background:var(--surface2);color:var(--muted);border:none;padding:8px 12px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;}
+  .choix-annee button+button{border-left:1px solid var(--border);}
+  .choix-annee button.actif{background:var(--accent);color:#fff;}
   .header-actions{display:flex;gap:10px;align-items:center;}
   .layout{display:flex;min-height:calc(100vh - 60px);}
   .sidebar{width:240px;flex-shrink:0;background:var(--surface);border-right:1px solid var(--border);
@@ -272,7 +276,7 @@
 <body>
 <div id="loading-overlay"><div class="spinner"></div><div style="color:var(--muted);font-size:14px">Génération…</div></div>
 <header class="app-header">
-  <div class="app-logo">Tréso<span>2026</span></div>
+  <div style="display:flex;align-items:center;gap:14px;flex-shrink:0"><div class="app-logo">Tréso<span id="logo-annee"></span></div><div id="choix-annee" class="choix-annee" role="group" aria-label="Année affichée"></div></div>
   <div class="header-actions">
     <button class="btn btn-ghost" id="user-badge" title="Cliquer pour changer d'identité" onclick="currentUser=null;promptUserIdentity()" style="font-weight:700">👤 —</button>
     <button class="btn btn-ghost" onclick="showFactureFournisseurPanel()">🧾 Facture fournisseur</button>
@@ -312,9 +316,9 @@
       📊 Marge &amp; Résultat
     </button>
     <button class="month-btn semestre2-btn" data-month="semestre2" onclick="switchView('semestre2',this)">
-      📆 Trésorerie 2ème semestre
+      📆 <span id="nav-semestre" style="text-align:left;flex:1;margin-left:6px">Trésorerie 2ème semestre</span>
     </button>
-    <div class="sidebar-label" style="margin-top:8px">Mois 2026</div>
+    <div class="sidebar-label" style="margin-top:8px">Mois <span id="nav-annee"></span></div>
     <div id="month-nav"></div>
     <button class="month-btn cc-btn" data-month="cc" onclick="switchView('cc',this)" style="margin-top:8px">
       🏦 Compte Courant <span class="month-badge" id="badge-cc" style="width:auto;padding:3px 10px;border-radius:10px;font-size:12px">0 €</span>
@@ -356,7 +360,58 @@ let dcData={
   dettes:[],     // [{id,nom,credancier,montantTotal,montantPaye,mensualite,dateDebut,notes}]
   charges:[]     // [{id,nom,type:'mensuelle'|'trimestrielle'|'annuelle',montant,mois:[],organisme,notes,historique:[{mois,paye,date}]}]
 };
-for(let m=1;m<=12;m++){data[m]={};SERVICES.forEach(s=>data[m][s.code]=[]);}
+
+// ══════════════════════════════════════════════
+// ANNÉES — un seul outil, un jeu de 12 mois par année.
+// `data` désigne toujours les 12 mois de l'année affichée (`annee`). L'année d'une opération est
+// celle de sa date d'encaissement/paiement : aucune colonne supplémentaire dans Airtable.
+// ══════════════════════════════════════════════
+const ANNEE_MIN=2026, ANNEE_MAX=2040;
+let parAnnee={};
+let annee=Math.max(ANNEE_MIN,new Date().getFullYear());
+function donnees(y){
+  if(!parAnnee[y]){parAnnee[y]={};for(let m=1;m<=12;m++){parAnnee[y][m]={};SERVICES.forEach(s=>parAnnee[y][m][s.code]=[]);}}
+  return parAnnee[y];
+}
+function viderDonnees(){parAnnee={};data=donnees(annee);}
+function anneeDe(dateStr,defaut){
+  const y=parseInt(String(dateStr||'').slice(0,4),10);
+  return (y>=ANNEE_MIN && y<=ANNEE_MAX)?y:(defaut||annee);
+}
+function listeAnnees(){
+  const max=Math.max(2027,new Date().getFullYear(),annee,...Object.keys(parAnnee).map(Number));
+  const l=[];for(let y=ANNEE_MIN;y<=max;y++)l.push(y);return l;
+}
+// Exécute fn() comme si l'année y était affichée, puis revient à l'année en cours d'affichage
+function avecAnnee(y,fn){
+  const a=annee,d=data;annee=y;data=donnees(y);
+  try{return fn();}finally{annee=a;data=d;}
+}
+function cleMois(y,m){return `${y}-${String(m).padStart(2,'0')}`;}
+// Date valide même si le jour n'existe pas dans le mois (ex. le 30 → 28 février)
+function dateDansMois(y,m,jour){
+  const j=Math.min(parseInt(jour,10)||1,new Date(y,m,0).getDate());
+  return `${cleMois(y,m)}-${String(j).padStart(2,'0')}`;
+}
+function moisReel(){return new Date().getMonth()+1;}
+function anneeReelle(){return new Date().getFullYear();}
+// Date proposée à la saisie : aujourd'hui, ou le 1er du mois affiché si ce n'est pas le mois en cours
+function dateSaisie(m){return (annee===anneeReelle() && (!m||m===moisReel()))?todayStr():dateDansMois(annee,m||1,1);}
+function majAnnee(){
+  const e=document.getElementById('choix-annee');if(!e)return;
+  e.innerHTML=listeAnnees().map(y=>`<button type="button" class="${y===annee?'actif':''}" aria-pressed="${y===annee}" onclick="changerAnnee(${y})">${y}</button>`).join('');
+  document.getElementById('logo-annee').textContent=annee;
+  document.getElementById('nav-annee').textContent=annee;
+  document.getElementById('nav-semestre').textContent=annee===2026?'Trésorerie 2ème semestre':'Trésorerie mois par mois';
+  document.title='Trésorerie AEROGOMM '+annee;
+}
+function changerAnnee(y,sansRendu){
+  annee=y;data=donnees(y);dragOp=null;
+  lsMonthKey=cleMois(y,parseInt(lsMonthKey.split('-')[1],10));
+  if(importWorkbook)runImportParse();
+  majAnnee();updateBadges();if(!sansRendu)render();
+}
+data=donnees(annee);
 
 let view="annual"; // "annual"|"ls"|1..12
 let currentSvc="ALL";
@@ -566,7 +621,7 @@ function parseTresorerieSheet(rows, knownServiceCodes, ws, ctx){
       const wk=parseSemaineHeader(eText);
       if(wk){
         if(ctx){ if(!wk.annee || wk.annee!==ctx.annee) wk.annee=ctx.annee; }
-        if(!wk.annee) wk.annee=2026;
+        if(!wk.annee) wk.annee=annee;
         const pf=plageFormule(ws,'F'+(r+1)), pg=plageFormule(ws,'G'+(r+1));
         const bornes=(pf||pg)?{de:Math.min(pf?pf.de:Infinity,pg?pg.de:Infinity),a:Math.max(pf?pf.a:-Infinity,pg?pg.a:-Infinity)}:null;
         currentWeek={...wk,bornes,
@@ -686,7 +741,7 @@ async function handleImportFile(ev){
       let detected=ctxFeuille(name,rows);
       for(let r=hdr+1;!detected && r<Math.min(rows.length,hdr+30);r++){
         const eText=(rows[r]&&rows[r][4]!=null)?String(rows[r][4]).trim():'';
-        if(eText.toUpperCase().startsWith('SEMAINE DU')){ detected=parseSemaineHeader(eText); if(detected && !detected.annee)detected.annee=2026; }
+        if(eText.toUpperCase().startsWith('SEMAINE DU')){ detected=parseSemaineHeader(eText); if(detected && !detected.annee)detected.annee=annee; }
       }
       compat.push({name, detectedMois:detected?detected.mois:null, detectedAnnee:detected?detected.annee:null});
     });
@@ -715,12 +770,12 @@ function runImportParse(){
     importParse.lines.forEach((l,i)=>{
       // Service non reconnu : importé en FG mais COCHÉ quand même (sinon le solde ne colle plus à la banque) —
       // la ligne reste surlignée pour vérification. Les lignes hors des bornes des semaines restent décochées.
-      importChecked[i]=!l.horsSemaine && !l.isLastWeek && l.annee===2026;
+      importChecked[i]=!l.horsSemaine && !l.isLastWeek && l.annee===annee;
       return;
       // décoché par défaut : anomalie (service/libellé) OU dernière semaine de la feuille (zone
       // non bornée par une semaine suivante, à vérifier manuellement — voir avertissement),
       // OU année différente de 2026 (l'outil ne gère qu'une seule année, sans distinction)
-      importChecked[i]=!l.anomalie && !l.isLastWeek && l.annee===2026;
+      importChecked[i]=!l.anomalie && !l.isLastWeek && l.annee===annee;
     });
   }
 }
@@ -756,15 +811,15 @@ function confirmImport(){
     });
   });
   const ctxImp=importParse.ctx;
-  if(importFixerSolde && ctxImp && ctxImp.annee===2026 && importParse.soldeDepartFeuille!==null){
-    soldesFixes[ctxImp.mois]=importParse.soldeDepartFeuille;saveSoldesFixes();
+  if(importFixerSolde && ctxImp && ctxImp.annee===annee && importParse.soldeDepartFeuille!==null){
+    soldesFixes[cleSolde(ctxImp.mois)]=importParse.soldeDepartFeuille;saveSoldesFixes();
   }
   notify(`${aImporter.length} ligne(s) importée(s)${importFixerSolde&&ctxImp&&importParse.soldeDepartFeuille!==null?` — solde de départ de ${MONTHS[ctxImp.mois-1]} fixé à ${fmt(importParse.soldeDepartFeuille)}`:''} — pensez à "☁ Sauvegarder"`,"success");
   updateBadges();
   // retire les lignes importées de l'aperçu pour éviter un double-import accidentel
   importParse.lines=importParse.lines.filter((l,i)=>!importChecked[i]);
   importChecked={};
-  importParse.lines.forEach((l,i)=>{importChecked[i]=!l.horsSemaine && !l.isLastWeek && l.annee===2026;});
+  importParse.lines.forEach((l,i)=>{importChecked[i]=!l.horsSemaine && !l.isLastWeek && l.annee===annee;});
   render();
 }
 
@@ -774,7 +829,7 @@ function confirmImport(){
 let resetJusquA=6;
 let autoriserVidageMouvements=false; // laisse la prochaine sauvegarde vider Mouvements si tout a été effacé volontairement
 function sauvegardeSecurite(){
-  const p={_exporteLe:new Date().toISOString(),_parUtilisateur:currentUser||'',_tresorerie:data,_ls:lsData,_dettesCharges:dcData,_soldesFixes:soldesFixes,_tapis:projTapis};
+  const p={_exporteLe:new Date().toISOString(),_parUtilisateur:currentUser||'',_tresorerie:parAnnee,_ls:lsData,_dettesCharges:dcData,_soldesFixes:soldesFixes,_tapis:projTapis};
   const d=new Date(),pad=n=>String(n).padStart(2,'0');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:'application/json'}));
@@ -786,17 +841,17 @@ function repartirDeZero(){
   if(currentUser!=='David'){notify('Seul David peut effacer les données','error');return;}
   const N=resetJusquA;
   const nb=compterOpsMois(1,N);
-  const periode=N===1?'janvier':`janvier à ${MONTHS[N-1].toLowerCase()}`;
+  const periode=N===1?`janvier ${annee}`:`janvier à ${MONTHS[N-1].toLowerCase()} ${annee}`;
   const saisie=prompt(`🧨 Tu vas effacer les ${nb} opération(s) de ${periode} (tous services, CC compris), ainsi que les échéances de charges/dettes et les soldes fixés de cette période.\n\nUne copie de sécurité va être téléchargée juste avant.\nLes mois suivants, la liste des charges et dettes, les locataires LS et les collaborateurs ne sont PAS touchés.\n\nPour confirmer, tape EFFACER :`);
   if(saisie===null)return;
   if(saisie.trim().toUpperCase()!=='EFFACER'){notify('Rien n\'a été effacé (confirmation incorrecte)','error');return;}
   sauvegardeSecurite();
-  for(let m=1;m<=N;m++){SERVICES.forEach(s=>{data[m][s.code]=[];});delete soldesFixes[m];}
+  for(let m=1;m<=N;m++){SERVICES.forEach(s=>{data[m][s.code]=[];});delete soldesFixes[cleSolde(m)];}
   saveSoldesFixes();
-  const dansPeriode=h=>{const mm=parseInt(String(h.mois||'').split('-')[1],10);return String(h.mois||'').startsWith('2026') && mm>=1 && mm<=N;};
+  const dansPeriode=h=>{const mm=parseInt(String(h.mois||'').split('-')[1],10);return String(h.mois||'').startsWith(String(annee)) && mm>=1 && mm<=N;};
   dcData.charges.forEach(c=>{c.historique=(c.historique||[]).filter(h=>!dansPeriode(h));});
   dcData.dettes.forEach(d=>{d.historique=(d.historique||[]).filter(h=>!dansPeriode(h));});
-  if(compterOpsMois(1,12)===0)autoriserVidageMouvements=true;
+  if(listeAnnees().every(y=>avecAnnee(y,()=>compterOpsMois(1,12))===0))autoriserVidageMouvements=true;
   updateBadges();render();
   notify(`🧨 ${nb} opération(s) de ${periode} effacée(s) sur cet écran — copie de sécurité téléchargée. Importe maintenant les feuilles Excel, puis ☁ Sauvegarder pour l'appliquer dans Airtable.`,'success');
 }
@@ -838,7 +893,7 @@ function renderImport(){
       <select class="td-date-input" style="width:auto;min-width:260px" onchange="selectImportSheet(this.value)">
         ${importSheetsCompatibles.map(s=>{
           const lbl=s.detectedMois?`${MONTHS[s.detectedMois-1]} ${s.detectedAnnee}`:'période non détectée';
-          const warn=(s.detectedAnnee&&s.detectedAnnee!==2026)?' ⚠️':'';
+          const warn=(s.detectedAnnee&&s.detectedAnnee!==annee)?' ⚠️':'';
           return `<option value="${s.name}" ${s.name===importSelectedSheet?'selected':''}>${s.name} → ${lbl}${warn}</option>`;
         }).join('')}
       </select>
@@ -855,9 +910,9 @@ function renderImport(){
     const lignes=importParse.lines;
     const nbCoches=lignes.filter((l,i)=>importChecked[i]).length;
     const anneesPresentes=[...new Set(lignes.map(l=>l.annee))];
-    if(anneesPresentes.some(a=>a!==2026)){
+    if(anneesPresentes.some(a=>a!==annee)){
       h+=`<div style="background:rgba(255,122,0,.12);border:1px solid var(--lm);border-radius:var(--radius);padding:10px 14px;margin-bottom:14px;font-size:13px;color:var(--lm)">
-        ⚠️ Cette feuille contient des dates hors 2026 (${anneesPresentes.filter(a=>a!==2026).join(', ')}). L'outil ne distingue pas les années : ces lignes sont décochées par défaut pour éviter de les mélanger avec 2026.
+        ⚠️ Cette feuille contient des dates hors ${annee} (${anneesPresentes.filter(a=>a!==annee).join(', ')}). Pour les importer, choisis d'abord la bonne année en haut de page : ces lignes sont décochées par défaut pour éviter de les mélanger avec 2026.
       </div>`;
     }
     if(importParse.stoppedAtRow){
@@ -984,7 +1039,7 @@ let lsAddMode=false;
 let dcAddMode=null; // null|'dette'|'charge'
 let dcShowMoisStatus=false; // affiche/masque le panneau "état des remboursements du mois en cours"
 let dcSection='all'; // 'all'|'dettes'|'mensuelles'|'trimestrielles'
-let lsMonthKey=`2026-${String(new Date().getMonth()+1).padStart(2,'0')}`;
+let lsMonthKey=cleMois(annee,moisReel());
 
 function initNav(){
   const nav=document.getElementById("month-nav");
@@ -992,7 +1047,7 @@ function initNav(){
     nav.innerHTML+=`<button class="month-btn" data-month="${i+1}" onclick="switchView(${i+1},this)"
       ondragover="monthDragOver(event)" ondragleave="monthDragLeave(event)" ondrop="monthDrop(event,${i+1})">${m} <span class="month-badge" id="badge-${i+1}">0</span></button>`;
   });
-  render();
+  majAnnee();render();
 }
 
 function updateBadges(){
@@ -1082,7 +1137,7 @@ function renderLS(){
     <span style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:1px">Mois de facturation :</span>
     <select id="ls-msel" onchange="lsMonthKey=this.value;render()"
       style="background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:'DM Mono',monospace;font-size:13px;padding:6px 10px;border-radius:var(--radius);outline:none">
-      ${MONTHS.map((mn,i)=>{const k=`2026-${String(i+1).padStart(2,'0')}`;return`<option value="${k}" ${k===lsMonthKey?'selected':''}>${mn} 2026</option>`;}).join('')}
+      ${MONTHS.map((mn,i)=>{const k=cleMois(annee,i+1);return`<option value="${k}" ${k===lsMonthKey?'selected':''}>${mn} ${annee}</option>`;}).join('')}
     </select>
     <button class="btn btn-ls" style="padding:6px 16px;font-size:12px" onclick="genererMois()">⚡ Générer factures du mois</button>
   </div>`;
@@ -1207,8 +1262,7 @@ function encaisser(locId,mKey,echeance){
   const mIdx=parseInt(mKey.split('-')[1]);
   const loc=lsData.locataires.find(l=>l.id===locId);
   if(loc){
-    if(!data[mIdx]['LS'])data[mIdx]['LS']=[];
-    data[mIdx]['LS'].push({
+    donnees(anneeDe(mKey))[mIdx]['LS'].push({
       id:Date.now().toString(36),
       date:mKey+'-'+String(echeance).padStart(2,'0'),
       libelle:`Loyer LS — ${loc.nom}${loc.site?' ('+loc.site+')':''} — échéance ${echeance}`,
@@ -1236,7 +1290,7 @@ function fmtISOLocal(d){
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
 function getWeeksOfMonth(m){
-  const year=2026;
+  const year=annee;
   const firstDay=new Date(year,m-1,1);
   const lastDay=new Date(year,m,0);
   let d=new Date(firstDay);
@@ -1256,7 +1310,7 @@ function renderMonth(m){
   const ops=getOps(m);
   const totE=ops.filter(o=>o.type==="E" && o.service!=="CC").reduce((s,o)=>s+o.montant,0);
   const totD=ops.filter(o=>o.type==="D" && o.service!=="CC").reduce((s,o)=>s+o.montant,0);
-  const mKey=`2026-${String(m).padStart(2,'0')}`;
+  const mKey=cleMois(annee,m);
   const lsAlert=getPending(mKey);
 
   const allOpsMonth=computeMonthOps(m); // toutes prestations, indépendant du filtre service, pour la TVA globale
@@ -1265,7 +1319,7 @@ function renderMonth(m){
   const tvaADeclarerEnc=tvaCollecteeEnc-tvaDeductibleEnc;
 
   document.getElementById("page-content").innerHTML=`
-  <div class="page-title">${mn} 2026</div>
+  <div class="page-title">${mn} ${annee}</div>
   <div class="page-sub">${ops.length} opération(s) saisie(s)</div>
   ${lsAlert.length>0?`<div class="fact-alert">🏠 &nbsp;<strong>${lsAlert.length} loyer(s) LS en attente</strong> — <a href="#" onclick="switchView('ls',document.querySelector('.ls-btn'));return false" style="color:var(--ls)">Aller au tableau LS →</a></div>`:''}
   <div class="stats-bar">
@@ -1278,7 +1332,7 @@ function renderMonth(m){
     let semaines=getWeeksOfMonth(m);
     if(semaines.length>=2){
       const derniere=semaines[semaines.length-1];
-      const finMois=new Date(2026,m,0);
+      const finMois=new Date(annee,m,0);
       const finEffective=derniere.end>finMois?finMois:derniere.end;
       const nbJours=Math.round((finEffective-derniere.start)/86400000)+1;
       if(nbJours<=2){
@@ -1288,7 +1342,7 @@ function renderMonth(m){
       }
     }
     // Borne l'affichage de chaque semaine au 1er/dernier jour du mois — jamais de date du mois d'avant/après à l'écran.
-    const moisDebutClip=new Date(2026,m-1,1), moisFinClip=new Date(2026,m,0);
+    const moisDebutClip=new Date(annee,m-1,1), moisFinClip=new Date(annee,m,0);
     semaines.forEach(w=>{
       if(w.start<moisDebutClip){w.start=new Date(moisDebutClip);w.startStr=fmtISOLocal(w.start);}
       if(w.end>moisFinClip){w.end=new Date(moisFinClip);w.endStr=fmtISOLocal(w.end);}
@@ -1352,8 +1406,8 @@ function renderMonth(m){
   <div class="add-card">
     <div class="add-card-title">+ Nouvelle opération</div>
     <div class="form-row">
-      <div class="form-group"><label>Date de facturation (info)</label><input type="date" id="f-date" value="${todayStr()}" style="width:150px"></div>
-      <div class="form-group"><label>${formType==='E'?'Encaissement prévu':'Paiement prévu'}</label><input type="date" id="f-date-enc" value="${todayStr()}" style="width:150px"></div>
+      <div class="form-group"><label>Date de facturation (info)</label><input type="date" id="f-date" value="${dateSaisie(m)}" style="width:150px"></div>
+      <div class="form-group"><label>${formType==='E'?'Encaissement prévu':'Paiement prévu'}</label><input type="date" id="f-date-enc" value="${dateSaisie(m)}" style="width:150px"></div>
       <div class="form-group" style="flex:1;min-width:200px"><label>Libellé</label><input type="text" id="f-lib" placeholder="Description…" style="width:100%"></div>
       <div class="form-group"><label>Service</label>
         <select id="f-svc" style="width:120px">${SERVICES.map(s=>`<option value="${s.code}" ${currentSvc===s.code&&currentSvc!=='ALL'?'selected':''}>${s.code}</option>`).join('')}</select>
@@ -1457,7 +1511,7 @@ function renderMonth(m){
       // du mois (le reste de cette semaine calendaire appartenant au mois suivant).
       if(weeks.length>=2){
         const derniere=weeks[weeks.length-1];
-        const finMois=new Date(2026,m,0);
+        const finMois=new Date(annee,m,0);
         const finEffective = derniere.end>finMois ? finMois : derniere.end;
         const nbJours=Math.round((finEffective-derniere.start)/86400000)+1;
         if(nbJours<=2){
@@ -1468,7 +1522,7 @@ function renderMonth(m){
         }
       }
       // Borne l'affichage de chaque semaine au 1er/dernier jour du mois — jamais de date du mois d'avant/après à l'écran.
-      const moisDebutClipT=new Date(2026,m-1,1), moisFinClipT=new Date(2026,m,0);
+      const moisDebutClipT=new Date(annee,m-1,1), moisFinClipT=new Date(annee,m,0);
       weeks.forEach(w=>{
         if(w.start<moisDebutClipT){w.start=new Date(moisDebutClipT);w.startStr=fmtISOLocal(w.start);}
         if(w.end>moisFinClipT){w.end=new Date(moisFinClipT);w.endStr=fmtISOLocal(w.end);}
@@ -1478,11 +1532,11 @@ function renderMonth(m){
       let out='';
       {
         const soldeDepart=soldeDebutMois(m);
-        const finMoisPrec=new Date(2026,m-1,0); // dernier jour du mois précédent
-        const estAncre=soldesFixes[m]!==undefined;
+        const finMoisPrec=new Date(annee,m-1,0); // dernier jour du mois précédent
+        const estAncre=soldesFixes[cleSolde(m)]!==undefined;
         out+=`<tr style="background:${tableTheme==='light'?'#EFF1F3':'var(--surface3)'};font-weight:700">
           <td colspan="11" style="padding:8px 12px;font-size:11px;border-top:2px solid var(--accent)">
-            💰 Solde de trésorerie au ${String(finMoisPrec.getDate()).padStart(2,'0')}/${String(finMoisPrec.getMonth()+1).padStart(2,'0')}/${finMoisPrec.getFullYear()} (report ${m>1?MONTHS[m-2]:'2025'})
+            💰 Solde de trésorerie au ${String(finMoisPrec.getDate()).padStart(2,'0')}/${String(finMoisPrec.getMonth()+1).padStart(2,'0')}/${finMoisPrec.getFullYear()} (report ${m>1?MONTHS[m-2]:'décembre '+(annee-1)}${m===1&&annee>ANNEE_MIN&&!estAncre?' — calculé, à remplacer par le vrai solde en banque':''})
             ${estAncre?` <span style="color:var(--accent);font-weight:400;font-size:10px">— fixé manuellement <a href="#" onclick="resetSoldeAncrage(${m});return false" style="color:var(--muted);text-decoration:underline">↺ recalculer automatiquement</a></span>`:''}
           </td>
           <td style="border-top:2px solid var(--accent)"><input type="text" inputmode="decimal" class="td-date-input" style="width:110px;text-align:right;font-weight:700;color:${soldeDepart>=0?'var(--income)':'var(--expense)'}" value="${soldeDepart.toFixed(2)}" onchange="setSoldeAncrage(${m},this.value)" title="Modifier le solde de départ de ${MONTHS[m-1]} — les mois suivants recalculeront automatiquement à partir de cette valeur"></td>
@@ -1518,7 +1572,7 @@ function renderMonth(m){
         // dépliée seule avec « tout afficher ».
         const cleSem=`${m}-${w.startStr}`;
         const ouverte=!!semainesOuvertes[cleSem];
-        const moisEnCours=(new Date().getMonth()+1)===m;
+        const moisEnCours=annee===anneeReelle() && moisReel()===m;
         const semPassee=moisEnCours && w.endStr<todayStr2;
         let visibles=weekOps;
         if(compactMode && !ouverte) visibles=semPassee?[]:weekOps.filter(op=>!op.verifieBanque);
@@ -1569,7 +1623,7 @@ function renderAnnual(){
   const lsTheo=lsActifs.reduce((s,l)=>s+parseFloat(l.loyer15||0)+parseFloat(l.loyer25||0),0);
 
   document.getElementById("page-content").innerHTML=`
-  <div class="page-title">Synthèse Annuelle 2026</div>
+  <div class="page-title">Synthèse Annuelle ${annee}</div>
   <div class="page-sub">Vue consolidée — tous services</div>
   <div class="stats-bar">
     <div class="stat-card"><div class="stat-label">Total Entrées</div><div class="stat-value positive">${fmt(gE)}</div></div>
@@ -1602,7 +1656,7 @@ function renderAnnual(){
   </tr>`;}).join('');})()}</tbody></table></div>
   <div class="export-card">
     <div class="export-info"><div class="export-title">📊 Générer le fichier Excel complet</div><div class="export-sub">12 onglets mensuels + synthèse + données LS</div></div>
-    <button class="btn btn-success" onclick="generateExcel()">⬇ Télécharger Excel 2026</button>
+    <button class="btn btn-success" onclick="generateExcel()">⬇ Télécharger Excel ${annee}</button>
   </div>`;
 }
 
@@ -1622,16 +1676,18 @@ let soldesFixes=(()=>{
   return {};
 })();
 function saveSoldesFixes(){try{localStorage.setItem('treso_soldes_fixes', JSON.stringify(soldesFixes));}catch(e){}}
-function moisAncre(m){let k=null;Object.keys(soldesFixes).forEach(x=>{x=parseInt(x,10);if(x<=m && (k===null||x>k))k=x;});return k;}
+// Clé d'un solde fixé : "1".."12" pour 2026 (format d'origine), "2027-01" ensuite
+function cleSolde(m,y){y=y||annee;return y===2026?String(m):cleMois(y,m);}
+function moisAncre(m){for(let x=Math.min(m,12);x>=1;x--)if(soldesFixes[cleSolde(x)]!==undefined)return x;return null;}
 function setSoldeAncrage(m,val){
   const parsed=parseFloat(String(val).replace(/\s/g,'').replace(',','.'));
   if(isNaN(parsed)){notify('Montant invalide','error');render();return;}
-  soldesFixes[m]=parsed;
+  soldesFixes[cleSolde(m)]=parsed;
   saveSoldesFixes();render();
   notify(`Solde de départ de ${MONTHS[m-1]} fixé à ${fmt(parsed)} — sauvegarde (☁) pour le partager`,'success');
 }
 function resetSoldeAncrage(m){
-  delete soldesFixes[m];
+  delete soldesFixes[cleSolde(m)];
   saveSoldesFixes();render();
   notify(`Solde de départ de ${MONTHS[m-1]} recalculé automatiquement`,'success');
 }
@@ -1641,9 +1697,11 @@ function soldeDebutMois(m){
   // quand le suivi des mois précédents n'était pas encore fiable).
   const ancre=moisAncre(m);
   const depart=ancre||1;
-  let solde=ancre?parseFloat(soldesFixes[ancre])||0:0;
+  // Janvier sans solde fixé : on repart de la fin de décembre de l'année précédente.
+  let solde=ancre?parseFloat(soldesFixes[cleSolde(ancre)])||0:(annee>ANNEE_MIN?avecAnnee(annee-1,()=>soldeDebutMois(13)):0);
   for(let mm=depart;mm<m;mm++){
     SERVICES.forEach(s=>(data[mm][s.code]||[]).forEach(op=>{
+      if(encaissementReelChantier(op,mm))return; // déjà compté avec l'encaissement réel de la fiche
       solde += op.type==='E' ? op.montant : -op.montant;
     }));
   }
@@ -1711,15 +1769,14 @@ function addOp(mVue){
   if(taux==='libre' && montantTVAManuel<=0){notify("Montant de TVA requis pour la saisie libre","error");return;}
   if(!date){notify("Date requise","error");return;}
   const m=parseInt((dateEncaissement||date).split('-')[1],10)||mVue; // range selon la date d'encaissement/paiement, pas la facturation
-  if(!data[m])data[m]={};
-  if(!data[m][svc])data[m][svc]=[];
+  const an=anneeDe(dateEncaissement||date), cible=donnees(an);
   const nouvelleOp={id:Date.now().toString(36),date,dateEncaissement,libelle:lib,type:formType,montant:amt,taux,montantTVAManuel,beneficiaire,palier,ordre:nextOrdre(),origine:'Manuel',chantierRef:''};
-  data[m][svc].push(nouvelleOp);
+  cible[m][svc].push(nouvelleOp);
   nouvelleOp.service=svc;appliquerRegleTapis(nouvelleOp);delete nouvelleOp.service;
   document.getElementById("f-lib").value="";document.getElementById("f-amt").value="";
   updateBadges();render();
-  if(m!==mVue){
-    notify(`${svc} — ${formType==='E'?'Entrée':'Sortie'} ${fmt(amt)} — rangée dans ${MONTHS[m-1]} (date d'encaissement/paiement), pas ${MONTHS[mVue-1]}`,"success");
+  if(m!==mVue || an!==annee){
+    notify(`${svc} — ${formType==='E'?'Entrée':'Sortie'} ${fmt(amt)} — rangée dans ${MONTHS[m-1]} ${an} (date d'encaissement/paiement), pas ${MONTHS[mVue-1]} ${annee}`,"success");
   } else {
     notify(`${svc} — ${formType==='E'?'Entrée':'Sortie'} ${fmt(amt)}`,"success");
   }
@@ -1751,13 +1808,12 @@ function updateOpDateEnc(m,svc,id,newDate){
   op.dateEncaissement=newDate;
   delete op.recentDuplicate;
   if(!newDate){updateBadges();render();return;}
-  const newMonth=parseInt(newDate.split('-')[1],10);
-  if(newMonth && newMonth!==m){
+  const newMonth=parseInt(newDate.split('-')[1],10), an=anneeDe(newDate);
+  if(newMonth && (newMonth!==m || an!==annee)){
     data[m][svc]=data[m][svc].filter(o=>o.id!==id);
-    if(!data[newMonth][svc])data[newMonth][svc]=[];
-    data[newMonth][svc].push(op);
+    donnees(an)[newMonth][svc].push(op);
     updateBadges();render();
-    notify(`Déplacé vers ${MONTHS[newMonth-1]} — ${op.libelle}`,"success");
+    notify(`Déplacé vers ${MONTHS[newMonth-1]} ${an} — ${op.libelle}`,"success");
   } else {
     updateBadges();render();
   }
@@ -1906,7 +1962,7 @@ function monthDrop(ev,targetMonth){
   if(!op){dragOp=null;return;}
   if(targetMonth===dragOp.m){dragOp=null;return;}
   const day=(refDate(op)||'').split('-')[2]||'01';
-  op.dateEncaissement=`2026-${String(targetMonth).padStart(2,'0')}-${day}`;
+  op.dateEncaissement=dateDansMois(annee,targetMonth,day);
   op.ordre=nextOrdre();
   data[dragOp.m][dragOp.svc]=data[dragOp.m][dragOp.svc].filter(o=>o.id!==op.id);
   if(!data[targetMonth][dragOp.svc])data[targetMonth][dragOp.svc]=[];
@@ -1952,8 +2008,10 @@ function motsChantier(lib){
 function encaissementReelChantier(op,m){
   if(op.origine!=='Chantier' || op.type!=='E' || !moisCouvertParExcel(m))return null;
   const mots=motsChantier(op.libelle); if(!mots.length)return null;
-  for(let mm=Math.max(1,m-1);mm<=Math.min(12,m+1);mm++){
-    for(const s of SERVICES){for(const o of (data[mm][s.code]||[])){
+  for(let k=m-1;k<=m+1;k++){
+    const an=k<1?annee-1:(k>12?annee+1:annee), mm=k<1?12:(k>12?1:k);
+    if(!parAnnee[an])continue;
+    for(const s of SERVICES){for(const o of (parAnnee[an][mm][s.code]||[])){
       if(o.origine!=='Excel' || o.type!=='E')continue;
       const l=stripAccents((o.libelle||'').toUpperCase());
       if(!mots.some(w=>l.includes(w)))continue;
@@ -2082,27 +2140,28 @@ function debutMoisAjuste(m,sansProposes){
   let s=soldeDebutMois(m);
   if(!sansProposes)return s;
   const depart=moisAncre(m)||1;
+  if(!moisAncre(m) && annee>ANNEE_MIN)s+=avecAnnee(annee-1,()=>debutMoisAjuste(13,true)-soldeDebutMois(13));
   for(let mm=depart;mm<m;mm++)SERVICES.forEach(sv=>(data[mm][sv.code]||[]).forEach(o=>{if(o.propose)s+=(o.type==='E'?-o.montant:o.montant);}));
   return s;
 }
 // Toutes les opérations de l'année, chronologiques, avec solde cumulé (même calcul que les vues mensuelles)
 function toutesOpsAnnee(sansProposes){
   let toutes=[];
-  for(let m=1;m<=12;m++){
+  listeAnnees().forEach(y=>avecAnnee(y,()=>{for(let m=1;m<=12;m++){
     let ops=computeMonthOps(m);
     if(sansProposes){
       ops=ops.filter(o=>!o.propose);
       let run=debutMoisAjuste(m,true);
       ops.forEach(o=>{run+=(o.type==='E'?o.montant:-o.montant);o.solde=run;});
     }
-    toutes=toutes.concat(ops.map(o=>({...o,_m:m})));
-  }
+    toutes=toutes.concat(ops.map(o=>({...o,_m:m,_y:y})));
+  }}));
   return toutes;
 }
 function soldeAvantDate(toutes,dateStr,sansProposes){
-  const m=parseInt(dateStr.split('-')[1],10);
-  let s=debutMoisAjuste(m,sansProposes);
-  for(const o of toutes){if(o._m===m && refDate(o)<dateStr)s=o.solde;}
+  const m=parseInt(dateStr.split('-')[1],10), y=anneeDe(dateStr);
+  let s=avecAnnee(y,()=>debutMoisAjuste(m,sansProposes));
+  for(const o of toutes){if(o._y===y && o._m===m && refDate(o)<dateStr)s=o.solde;}
   return s;
 }
 // Point bas du solde entre une date et 8 semaines plus tard
@@ -2128,14 +2187,14 @@ function appliquerRegleTapis(op){
 }
 // Exécute fn() comme si l'opération était payée à une autre date, puis remet tout en place
 function avecDateTemporaire(m,svc,op,d,fn){
-  const ancienne=op.dateEncaissement, nm=parseInt(d.split('-')[1],10);
-  const bouge=nm!==m;
-  if(bouge){data[m][svc]=data[m][svc].filter(o=>o!==op);(data[nm][svc]=data[nm][svc]||[]).push(op);}
+  const ancienne=op.dateEncaissement, nm=parseInt(d.split('-')[1],10), cible=donnees(anneeDe(d));
+  const bouge=nm!==m || cible!==data;
+  if(bouge){data[m][svc]=data[m][svc].filter(o=>o!==op);cible[nm][svc].push(op);}
   op.dateEncaissement=d;
   try{return fn();}
   finally{
     op.dateEncaissement=ancienne;
-    if(bouge){data[nm][svc]=data[nm][svc].filter(o=>o!==op);data[m][svc].push(op);}
+    if(bouge){cible[nm][svc]=cible[nm][svc].filter(o=>o!==op);data[m][svc].push(op);}
   }
 }
 // Première date (de semaine en semaine, même jour) où ce règlement ne fait plus passer sous le tapis
@@ -2144,7 +2203,7 @@ function dateReportPossible(m,svc,id){
   const base=refDate(op);
   for(let k=1;k<=12;k++){
     const d=ajouterJours(base,7*k);
-    if(d>'2026-12-31')break;
+    if(d>`${listeAnnees().pop()}-12-31`)break;
     const pb=avecDateTemporaire(m,svc,op,d,()=>pointBasDepuis(d));
     if(pb>=projTapis)return d;
   }
@@ -2240,7 +2299,7 @@ function renderProjection(){
   const proposesTous=toutesOpsAnnee(false).filter(o=>o.propose);
   const aujourdhui=new Date();
   const lundi0=lundiDe(aujourdhui);lundi0.setDate(lundi0.getDate()+projDecalage*7);
-  const finAnnee='2026-12-31';
+  const finAnnee=`${listeAnnees().pop()}-12-31`;
   const semaines=[];
   for(let i=0;i<projNbSemaines;i++){
     const deb=new Date(lundi0);deb.setDate(deb.getDate()+i*7);
@@ -2289,7 +2348,7 @@ function renderProjection(){
   </div>`;
 
   if(!semaines.length){
-    h+=`<div class="empty-state"><div class="empty-icon">📭</div>Aucune semaine à afficher (au-delà de décembre 2026)</div>`;
+    h+=`<div class="empty-state"><div class="empty-icon">📭</div>Aucune semaine à afficher (au-delà de décembre ${listeAnnees().pop()})</div>`;
     document.getElementById('page-content').innerHTML=h;return;
   }
 
@@ -2335,7 +2394,7 @@ function renderProjection(){
             <td>${(o.libelle||'').replace(/</g,'&lt;')}</td>
             <td style="width:120px;color:${st.color};font-size:11px;font-weight:600">${st.txt}</td>
             <td class="td-amount ${o.type.toLowerCase()}" style="width:120px">${o.type==='E'?'+':'−'} ${fmt(o.montant)}</td>
-            <td style="width:80px;text-align:right;padding-right:16px"><a href="#" onclick="event.stopPropagation();jumpToOp(${o._m},'${o.service}','${o.id}');return false" style="color:var(--accent);font-size:11px">Ouvrir →</a></td>
+            <td style="width:80px;text-align:right;padding-right:16px"><a href="#" onclick="event.stopPropagation();jumpToOp(${o._m},'${o.service}','${o.id}',${o._y});return false" style="color:var(--accent);font-size:11px">Ouvrir →</a></td>
           </tr>`;
         });
         h+=`</tbody></table>`;
@@ -2350,19 +2409,19 @@ function renderProjection(){
 }
 
 function exportData(){
-  const p={_tresorerie:data,_ls:lsData};
+  const p={_tresorerie:parAnnee,_ls:lsData};
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:"application/json"}));
-  a.download="tresorerie_2026.json";a.click();
+  a.download="tresorerie.json";a.click();
   notify("Données sauvegardées","success");
 }
 
 
 function generateExcel(){
-  const p={_tresorerie:data,_ls:lsData,_dc:dcData,_generated:new Date().toISOString()};
+  const p={_annee:annee,_tresorerie:data,_ls:lsData,_dc:dcData,_generated:new Date().toISOString()};
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:"application/json"}));
-  a.download="tresorerie_2026_data.json";a.click();
+  a.download=`tresorerie_${annee}_data.json`;a.click();
   notify("JSON exporté — glissez-le sur Claude pour l'Excel","success");
   setTimeout(()=>{
     const m=document.createElement("div");
@@ -2370,7 +2429,7 @@ function generateExcel(){
     m.innerHTML=`<div style="background:var(--surface);border:1px solid var(--ls);border-radius:12px;padding:28px;max-width:460px;width:100%">
       <div style="font-size:16px;font-weight:800;margin-bottom:8px">📊 Générer l'Excel</div>
       <div style="font-size:13px;color:var(--muted);line-height:1.7;margin-bottom:16px">
-        Le fichier <strong style="color:var(--text)">tresorerie_2026_data.json</strong> vient d'être téléchargé.<br><br>
+        Le fichier <strong style="color:var(--text)">tresorerie_${annee}_data.json</strong> vient d'être téléchargé.<br><br>
         Pour générer l'Excel (12 onglets + synthèse annuelle + onglet LS) :
       </div>
       <ol style="font-size:13px;color:var(--text);line-height:2.2;padding-left:18px;margin-bottom:16px">
@@ -2486,7 +2545,7 @@ function renderDC(){
       dettesAvecMens.forEach(d=>{
         const soldee=parseFloat(d.montantTotal||0)>0 && parseFloat(d.montantPaye||0)>=parseFloat(d.montantTotal||0);
         const libellePrefix=`Remb. dette — ${d.nom}`;
-        const opsMois=(data[mCourant]['RD']||[]).filter(op=>(op.libelle||'').startsWith(libellePrefix));
+        const opsMois=(donnees(anneeReelle())[mCourant]['RD']||[]).filter(op=>(op.libelle||'').startsWith(libellePrefix));
         const opConfirmee=opsMois.find(op=>op.verifieBanque);
         let statutHtml, detailHtml;
         if(soldee){
@@ -2613,12 +2672,12 @@ function chargesTable(charges, type){
   </tr></thead><tbody>`;
 
   charges.forEach(c=>{
-    const moisKey=`2026-${String(moisActuel).padStart(2,'0')}`;
+    const moisKey=cleMois(anneeReelle(),moisActuel);
     const hist=c.historique||[];
     const payeCeMois=hist.find(h=>h.mois===moisKey);
     const payeCeTrim=type==='trimestrielle'?hist.find(h=>{
       const hm=parseInt((h.mois||'').split('-')[1]||0);
-      return Math.ceil(hm/3)===trimActuel && (h.mois||'').startsWith('2026');
+      return Math.ceil(hm/3)===trimActuel && (h.mois||'').startsWith(String(anneeReelle()));
     }):null;
     const estPaye=type==='mensuelle'?payeCeMois:(type==='trimestrielle'?payeCeTrim:hist.length>0);
 
@@ -2656,7 +2715,7 @@ function chargesTable(charges, type){
 // Premier mois à partir du mois en cours qui n'a pas été rempli depuis Excel
 // (un mois importé contient déjà ses échéances réelles : on n'y génère rien, pour éviter les doublons).
 function premierMoisAGenerer(){
-  let m=new Date().getMonth()+1;
+  let m=annee===anneeReelle()?moisReel():(annee>anneeReelle()?1:13);
   while(m<=12 && SERVICES.some(s=>(data[m][s.code]||[]).some(o=>o.origine==='Import')))m++;
   return m;
 }
@@ -2690,14 +2749,14 @@ function genererChargesPrevisionnelles(){
     if(c.type==='mensuelle'){
       for(let m=moisDepart;m<=12;m++){
         if(moisCouvertParExcel(m))continue;
-        const moisKey=`2026-${String(m).padStart(2,'0')}`;
+        const moisKey=cleMois(annee,m);
         const dejaTraite=(c.historique||[]).some(h=>h.mois===moisKey);
         if(dejaTraite)continue;
         if(!data[m][svc])data[m][svc]=[];
         const libelleAttendu=`${flux==='E'?'Recette récurrente':'Charge'} — ${c.nom}${c.organisme?' ('+c.organisme+')':''} [prévisionnel]`;
         const existeDeja=data[m][svc].some(op=>op.libelle===libelleAttendu);
         if(existeDeja)continue; // protège contre les charges dupliquées qui généreraient deux fois la même ligne
-        const dateLigne=`2026-${String(m).padStart(2,'0')}-${jour}`;
+        const dateLigne=dateDansMois(annee,m,jour);
         const dateEncLigne=calcDateEnc(dateLigne);
         data[m][svc].push({
           id:'prev_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
@@ -2715,17 +2774,17 @@ function genererChargesPrevisionnelles(){
       for(let t=trimDepart;t<=4;t++){
         const dejaTraite=(c.historique||[]).some(h=>{
           const hm=parseInt((h.mois||'').split('-')[1]||0);
-          return Math.ceil(hm/3)===t && (h.mois||'').startsWith('2026');
+          return Math.ceil(hm/3)===t && (h.mois||'').startsWith(String(annee));
         });
         if(dejaTraite)continue;
         const m=t*3; // dernier mois du trimestre (3,6,9,12)
         if(moisCouvertParExcel(m))continue;
-        const moisKey=`2026-${String(m).padStart(2,'0')}`;
+        const moisKey=cleMois(annee,m);
         if(!data[m][svc])data[m][svc]=[];
         const libelleAttendu=`${flux==='E'?'Recette récurrente':'Charge'} — ${c.nom}${c.organisme?' ('+c.organisme+')':''} — T${t} [prévisionnel]`;
         const existeDeja=data[m][svc].some(op=>op.libelle===libelleAttendu);
         if(existeDeja)continue;
-        const dateLigne=`2026-${String(m).padStart(2,'0')}-${jour}`;
+        const dateLigne=dateDansMois(annee,m,jour);
         const dateEncLigne=calcDateEnc(dateLigne);
         data[m][svc].push({
           id:'prev_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
@@ -2741,7 +2800,7 @@ function genererChargesPrevisionnelles(){
     }
   });
   updateBadges();render();
-  notify(added>0?`${added} ligne(s) prévisionnelle(s) générée(s) jusqu'à décembre`:'Rien à générer — tous les mois sont déjà couverts','success');
+  notify(added>0?`${added} ligne(s) prévisionnelle(s) générée(s) jusqu'à décembre ${annee}`:'Rien à générer — tous les mois sont déjà couverts','success');
 }
 
 // -- Confirme qu'une ligne prévisionnelle correspond bien à la réalité --
@@ -2820,10 +2879,10 @@ function reparerCoherenceDates(){
           corrigees++;
         }
         const dateRef=refDate(op);
-        const moisReel=dateRef?parseInt(dateRef.split('-')[1],10):m;
-        if(moisReel && moisReel!==m && moisReel>=1 && moisReel<=12){
-          if(!data[moisReel][s.code])data[moisReel][s.code]=[];
-          data[moisReel][s.code].push(op);
+        const moisOp=dateRef?parseInt(dateRef.split('-')[1],10):m;
+        const an=anneeDe(dateRef);
+        if(moisOp && (moisOp!==m || an!==annee) && moisOp>=1 && moisOp<=12){
+          donnees(an)[moisOp][s.code].push(op);
           deplacees++;
         } else {
           aGarder.push(op);
@@ -2880,7 +2939,8 @@ function renderDiagnostic(m){
   document.getElementById("page-content").innerHTML=h;
 }
 
-function jumpToOp(m,svc,id){
+function jumpToOp(m,svc,id,y){
+  if(y && y!==annee)changerAnnee(y,true);
   scrollToOpId={svc,id};
   switchView(m,document.querySelector(`.month-btn[data-month="${m}"]`));
 }
@@ -2888,20 +2948,20 @@ function renderGlobalSearch(){
   const q=globalSearchQuery.trim().toLowerCase();
   const resultats=[];
   if(q){
-    for(let m=1;m<=12;m++){
-      SERVICES.forEach(s=>(data[m][s.code]||[]).forEach(op=>{
-        if((op.libelle||'').toLowerCase().includes(q)) resultats.push({...op,mois:m,service:s.code});
+    listeAnnees().forEach(y=>{for(let m=1;m<=12;m++){
+      SERVICES.forEach(s=>(donnees(y)[m][s.code]||[]).forEach(op=>{
+        if((op.libelle||'').toLowerCase().includes(q)) resultats.push({...op,an:y,mois:m,service:s.code});
       }));
-    }
-    resultats.sort((a,b)=>a.mois-b.mois||refDate(a).localeCompare(refDate(b)));
+    }});
+    resultats.sort((a,b)=>a.an-b.an||a.mois-b.mois||refDate(a).localeCompare(refDate(b)));
   }
   let h=`<div class="page-title">🔍 Recherche globale</div>
-  <div class="page-sub">${resultats.length} résultat(s) pour "${globalSearchQuery}", tous mois confondus</div>
+  <div class="page-sub">${resultats.length} résultat(s) pour "${globalSearchQuery}", toutes années confondues</div>
   <div class="table-wrap">
   ${resultats.length===0?`<div class="empty-state"><div class="empty-icon">🔍</div>Aucune ligne ne correspond à "${globalSearchQuery}"</div>`
   :`<table><thead><tr><th>Mois</th><th>Date</th><th>Service</th><th>Libellé</th><th>Type</th><th style="text-align:right">Montant</th><th></th></tr></thead>
-  <tbody>${resultats.map(o=>{const s=SERVICES.find(x=>x.code===o.service)||SERVICES[0];return`<tr style="cursor:pointer" onclick="jumpToOp(${o.mois},'${o.service}','${o.id}')">
-    <td style="font-weight:700">${MONTHS[o.mois-1]}</td>
+  <tbody>${resultats.map(o=>{const s=SERVICES.find(x=>x.code===o.service)||SERVICES[0];return`<tr style="cursor:pointer" onclick="jumpToOp(${o.mois},'${o.service}','${o.id}',${o.an})">
+    <td style="font-weight:700">${MONTHS[o.mois-1]} ${o.an}</td>
     <td class="td-date">${o.date||'—'}</td>
     <td><span class="td-svc" style="color:${s.color};background:${s.bg}">${o.service}</span></td>
     <td>${o.libelle||''}</td>
@@ -2913,7 +2973,9 @@ function renderGlobalSearch(){
   document.getElementById("page-content").innerHTML=h;
 }
 function renderSemestre2(){
-  const moisListe=[8,9,10,11,12];
+  const plein=annee!==2026; // 2026 : août → décembre ; ensuite : les 12 mois
+  const moisListe=plein?[1,2,3,4,5,6,7,8,9,10,11,12]:[8,9,10,11,12];
+  const periode=plein?'année '+annee:'Août→Déc';
   let totE=0,totD=0;
   const rows=moisListe.map(m=>{
     let e=0,d=0,eAll=0,dAll=0;
@@ -2923,7 +2985,7 @@ function renderSemestre2(){
         else{dAll+=op.montant;if(s.code!=='CC')d+=op.montant;}
       });
     });
-    if(m===8){
+    if(m===8 && !plein){
       // Valeur figée demandée : 8000€ acquis en amont du mois d'août, ajoutés une fois pour
       // toutes aux Entrées affichées sur cette page. Ne suit pas les mouvements CC réels du
       // mois — les autres mouvements CC d'août ou des mois suivants ne modifient pas ce chiffre.
@@ -2933,19 +2995,19 @@ function renderSemestre2(){
     const soldeFin=soldeDebutMois(m)+(eAll-dAll);
     return {m,name:MONTHS[m-1],e,d,soldeFin};
   });
-  const soldeDepart=soldeDebutMois(8);
+  const soldeDepart=soldeDebutMois(moisListe[0]);
   const soldeFinPeriode=rows[rows.length-1].soldeFin;
 
-  let h=`<div class="page-title">📆 Trésorerie 2ème semestre</div>
-  <div class="page-sub">Synthèse Entrées / Sorties / Solde — Août à Décembre 2026</div>
+  let h=`<div class="page-title">📆 ${plein?'Trésorerie mois par mois '+annee:'Trésorerie 2ème semestre'}</div>
+  <div class="page-sub">Synthèse Entrées / Sorties / Solde — ${plein?'Janvier à Décembre '+annee:'Août à Décembre 2026'}</div>
 
   <div class="stats-bar">
-    <div class="stat-card"><div class="stat-label">Total Entrées (Août→Déc)</div><div class="stat-value positive">${fmt(totE)}</div></div>
-    <div class="stat-card"><div class="stat-label">Total Sorties (Août→Déc)</div><div class="stat-value negative">${fmt(totD)}</div></div>
+    <div class="stat-card"><div class="stat-label">Total Entrées (${periode})</div><div class="stat-value positive">${fmt(totE)}</div></div>
+    <div class="stat-card"><div class="stat-label">Total Sorties (${periode})</div><div class="stat-value negative">${fmt(totD)}</div></div>
     <div class="stat-card"><div class="stat-label">Résultat net période</div><div class="stat-value ${totE-totD>=0?'positive':'negative'}">${fmt(totE-totD)}</div></div>
   </div>
   <div class="dc-banner" style="background:linear-gradient(135deg,#12203a,#1a1030);border-color:var(--accent)">
-    <div class="ls-banner-item"><span class="ls-banner-label">Solde au 31/07 (départ période)</span><span class="dc-banner-val" style="color:${soldeDepart>=0?'var(--income)':'var(--expense)'}">${fmt(soldeDepart)}</span></div>
+    <div class="ls-banner-item"><span class="ls-banner-label">Solde au ${plein?'31/12/'+(annee-1):'31/07'} (départ période)</span><span class="dc-banner-val" style="color:${soldeDepart>=0?'var(--income)':'var(--expense)'}">${fmt(soldeDepart)}</span></div>
     <div class="ls-banner-item"><span class="ls-banner-label">Solde au 31/12 (fin de période)</span><span class="dc-banner-val" style="color:${soldeFinPeriode>=0?'var(--income)':'var(--expense)'}">${fmt(soldeFinPeriode)}</span></div>
   </div>
   <div style="font-size:11px;color:var(--muted);margin-bottom:16px;line-height:1.6">💡 Entrées/Sorties excluent les mouvements Compte Courant, comme partout ailleurs dans l'outil. Le Solde, lui, en tient compte — c'est la vraie trajectoire du compte.</div>
@@ -2976,7 +3038,7 @@ function projectionPanel(mensuel, trimestriel, annuel, dettes){
     const trimCharge=(i+1)%3===0?trimestriel:0; // simplification : fin de trimestre
     const annCharge=i===11?annuel:0;
     const total=mensuel+trimCharge+annCharge+mensualitesDettes;
-    return{mn,total,isCurrentOrFuture:i>=now};
+    return{mn,total,isCurrentOrFuture:annee>anneeReelle()||(annee===anneeReelle()&&i>=now)};
   });
   const maxVal=Math.max(...bars.map(b=>b.total),1);
 
@@ -3045,10 +3107,9 @@ function payerMensualite(id){
   d.montantPaye=parseFloat(d.montantPaye||0)+mens;
   // Injecter dans opérations du mois courant
   const m=new Date().getMonth()+1;
-  const moisKey=`2026-${String(m).padStart(2,'0')}`;
+  const moisKey=cleMois(anneeReelle(),m);
   if(!d.historique)d.historique=[];
-  if(!data[m]['RD'])data[m]['RD']=[];
-  data[m]['RD'].push({id:Date.now().toString(36),date:todayStr(),dateEncaissement:todayStr(),libelle:`Remb. dette — ${d.nom} (${d.credancier||''})`,type:'D',montant:mens,taux:0,montantTVAManuel:0,ordre:nextOrdre(),origine:'Manuel',chantierRef:''});
+  donnees(anneeReelle())[m]['RD'].push({id:Date.now().toString(36),date:todayStr(),dateEncaissement:todayStr(),libelle:`Remb. dette — ${d.nom} (${d.credancier||''})`,type:'D',montant:mens,taux:0,montantTVAManuel:0,ordre:nextOrdre(),origine:'Manuel',chantierRef:''});
   d.historique.push({mois:moisKey,paye:mens,date:todayStr()});
   updateBadges();render();
   notify(`Mensualité ${fmt(mens)} enregistrée pour ${d.nom}`,"success");
@@ -3060,7 +3121,9 @@ function genererDettesPrevisionnelles(){
     const mens=parseFloat(d.mensualite||0);
     if(mens<=0)return;
     if(!d.historique)d.historique=[];
-    const dateDebutMois=d.dateDebut?parseInt(d.dateDebut.split('-')[1],10):moisDepartDefaut;
+    const anDebut=parseInt((d.dateDebut||'').slice(0,4),10)||annee;
+    if(anDebut>annee)return;
+    const dateDebutMois=(d.dateDebut && anDebut===annee)?parseInt(d.dateDebut.split('-')[1],10):moisDepartDefaut;
     const moisDepart=Math.max(moisDepartDefaut,dateDebutMois||moisDepartDefaut);
     const jour=(d.dateDebut&&d.dateDebut.split('-')[2])?d.dateDebut.split('-')[2]:'05';
     const dejaCouvert=d.historique.reduce((s,h)=>s+parseFloat(h.paye||0),0);
@@ -3068,10 +3131,10 @@ function genererDettesPrevisionnelles(){
     for(let m=moisDepart;m<=12;m++){
       if(restant<=0.01)break;
       if(moisCouvertParExcel(m))continue;
-      const moisKey=`2026-${String(m).padStart(2,'0')}`;
+      const moisKey=cleMois(annee,m);
       if(d.historique.some(h=>h.mois===moisKey))continue;
       const montantEcheance=Math.min(mens,restant);
-      const dateLigne=`2026-${String(m).padStart(2,'0')}-${jour}`;
+      const dateLigne=dateDansMois(annee,m,jour);
       if(!data[m]['RD'])data[m]['RD']=[];
       const libelleAttendu=`Remb. dette — ${d.nom}${d.credancier?' ('+d.credancier+')':''} [prévisionnel]`;
       const existeDeja=data[m]['RD'].some(op=>op.libelle===libelleAttendu);
@@ -3089,20 +3152,19 @@ function genererDettesPrevisionnelles(){
     }
   });
   updateBadges();render();
-  notify(added>0?`${added} échéance(s) de dette générée(s) jusqu'à décembre (ou extinction du montant)`:'Rien à générer — dettes déjà couvertes ou sans mensualité définie','success');
+  notify(added>0?`${added} échéance(s) de dette générée(s) jusqu'à décembre ${annee} (ou extinction du montant)`:'Rien à générer — dettes déjà couvertes ou sans mensualité définie','success');
 }
 
 function payerCharge(id){
   const c=dcData.charges.find(x=>x.id===id);if(!c)return;
-  const moisKey=`2026-${String(new Date().getMonth()+1).padStart(2,'0')}`;
+  const moisKey=cleMois(anneeReelle(),moisReel());
   if(!c.historique)c.historique=[];
   c.historique.push({mois:moisKey,paye:parseFloat(c.montant||0),date:todayStr()});
   const flux=c.flux||'D';
   const svc=c.service||'FG';
   // Injecter dans opérations
   const m=new Date().getMonth()+1;
-  if(!data[m][svc])data[m][svc]=[];
-  data[m][svc].push({id:Date.now().toString(36),date:todayStr(),
+  donnees(anneeReelle())[m][svc].push({id:Date.now().toString(36),date:todayStr(),
     libelle:`${flux==='E'?'Recette récurrente':'Charge'} — ${c.nom} (${c.organisme||''})`,
     type:flux,montant:parseFloat(c.montant||0),taux:20,ordre:nextOrdre(),origine:'Recurrent',chantierRef:''});
   updateBadges();render();
@@ -3170,12 +3232,12 @@ async function saveHistorique(){
       if(idx>=0){
         // Mise à jour de la ligne existante — on garde son id (qu'il soit local ou Airtable)
         data[m][svc][idx].montant=val;
-        data[m][svc][idx].date=data[m][svc][idx].date||`2026-${String(m).padStart(2,'0')}-01`;
+        data[m][svc][idx].date=data[m][svc][idx].date||dateDansMois(annee,m,1);
         data[m][svc][idx].libelle=`Historique ${type==='E'?'entrées':'sorties'} — ${svc}`;
       } else {
         data[m][svc].push({
           id:'hist_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
-          date:`2026-${String(m).padStart(2,'0')}-01`,
+          date:dateDansMois(annee,m,1),
           libelle:`Historique ${type==='E'?'entrées':'sorties'} — ${svc}`,
           type,montant:val,ordre:0,origine:'Historique',chantierRef:''
         });
@@ -3201,24 +3263,24 @@ async function saveHistorique(){
 // ══════════════════════════════════════════════
 function ccReservoirSolde(){
   let solde=0;
-  for(let m=1;m<=12;m++){
-    (data[m] && data[m]['CC']||[]).forEach(op=>{
+  listeAnnees().filter(y=>y<=annee).forEach(y=>{for(let m=1;m<=12;m++){
+    (donnees(y)[m]['CC']||[]).forEach(op=>{
       if(op.injectionPerso)return; // argent personnel externe, sans lien avec le cycle retrait/réinjection du réservoir
       solde += op.type==='D' ? op.montant : -op.montant; // D = retrait vers CC (réservoir monte), E = réinjection (réservoir descend)
     });
-  }
+  }});
   return solde;
 }
 function ccReservoirPersoSolde(){
   // Second réservoir, totalement séparé : ce que l'entreprise doit personnellement à David/Carole.
   // E (injection perso, argent apporté) augmente la dette ; D (retrait perso, remboursement) la réduit.
   let solde=0;
-  for(let m=1;m<=12;m++){
-    (data[m] && data[m]['CC']||[]).forEach(op=>{
+  listeAnnees().filter(y=>y<=annee).forEach(y=>{for(let m=1;m<=12;m++){
+    (donnees(y)[m]['CC']||[]).forEach(op=>{
       if(!op.injectionPerso)return;
       solde += op.type==='E' ? op.montant : -op.montant;
     });
-  }
+  }});
   return solde;
 }
 function renderCC(){
@@ -3237,7 +3299,7 @@ function renderCC(){
 
   <div class="section-title">Réservoir Compte Courant (protection ATD)</div>
   <div class="stats-bar">
-    <div class="stat-card"><div class="stat-label">Réservoir actuel (cumul année)</div><div class="stat-value ${reservoir>=0?'positive':'negative'}">${fmt(reservoir)}</div></div>
+    <div class="stat-card"><div class="stat-label">Réservoir actuel (cumul)</div><div class="stat-value ${reservoir>=0?'positive':'negative'}">${fmt(reservoir)}</div></div>
     <div class="stat-card"><div class="stat-label">Total retiré (cumul)</div><div class="stat-value negative">${fmt(totalRetraits)}</div></div>
     <div class="stat-card"><div class="stat-label">Total réinjecté (cumul)</div><div class="stat-value positive">${fmt(totalReinjections)}</div></div>
   </div>
@@ -3258,7 +3320,7 @@ function renderCC(){
           <button type="button" class="type-btn ${ccType==='E'?'active-e':''}" onclick="setCcType('E')">↑ Réinjection (vers compte principal — réduit le réservoir)</button>
         </div>
       </div>
-      <div class="form-group"><label>Date</label><input type="date" id="cc-date" value="${todayStr()}" style="width:150px"></div>
+      <div class="form-group"><label>Date</label><input type="date" id="cc-date" value="${dateSaisie()}" style="width:150px"></div>
       <div class="form-group"><label>Montant (€)</label><input type="number" id="cc-amt" min="0" step="0.01" placeholder="0.00" style="width:130px"></div>
       <div class="form-group" style="flex:1;min-width:200px"><label>Libellé</label><input type="text" id="cc-lib" placeholder="Ex : Solde initial, anticipation ATD T3…" style="width:100%"></div>
       <div class="form-group"><label>&nbsp;</label><button class="btn" style="background:var(--cc);color:#000" onclick="addCcMouvementQuick()">Ajouter</button></div>
@@ -3298,9 +3360,7 @@ function addCcMouvementQuick(){
   if(!date){notify('Date requise','error');return;}
   if(!amt||amt<=0){notify('Montant invalide','error');return;}
   const m=parseInt(date.split('-')[1],10);
-  if(!data[m])data[m]={};
-  if(!data[m]['CC'])data[m]['CC']=[];
-  data[m]['CC'].push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),date,libelle:lib,type:ccType,montant:amt,taux:0,ordre:nextOrdre(),origine:'Manuel',chantierRef:'',injectionPerso});
+  donnees(anneeDe(date))[m]['CC'].push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),date,libelle:lib,type:ccType,montant:amt,taux:0,ordre:nextOrdre(),origine:'Manuel',chantierRef:'',injectionPerso});
   document.getElementById('cc-lib').value='';document.getElementById('cc-amt').value='';
   updateBadges();render();
   notify(injectionPerso?`${ccType==='E'?'Injection':'Retrait'} personnel de ${fmt(amt)} enregistré — compte dans la trésorerie, réservoir perso : ${fmt(ccReservoirPersoSolde())}`:`${ccType==='D'?'Retrait':'Réinjection'} de ${fmt(amt)} enregistré — réservoir : ${fmt(ccReservoirSolde())}`,"success");
@@ -3309,7 +3369,7 @@ function addCcMouvementQuick(){
 // ══════════════════════════════════════════════
 // MARGE & RÉSULTAT
 // ══════════════════════════════════════════════
-let margeMonth = (new Date().getFullYear()===2026) ? (new Date().getMonth()+1) : 1;
+let margeMonth = moisReel();
 let margeViewMode = 'mois'; // 'mois' | 'annuel'
 let margeCache = {chantiers:null, avoirs:null, loading:false};
 
@@ -3334,7 +3394,7 @@ function computeMargeMonth(m, chantiers, avoirs){
   const hasChantierFacture=(chantiers||[]).some(r=>{
     const f=r.fields;
     if(!f.DateFacture||!f.MontantFacture)return false;
-    return parseInt((f.DateFacture+'').split('-')[1],10)===m;
+    return (f.DateFacture+'').slice(0,7)===cleMois(annee,m);
   });
 
   if(!hasChantierFacture){
@@ -3359,8 +3419,7 @@ function computeMargeMonth(m, chantiers, avoirs){
   (chantiers||[]).forEach(r=>{
     const f=r.fields;
     if(!f.DateFacture||!f.MontantFacture)return;
-    const mm=parseInt((f.DateFacture+'').split('-')[1],10);
-    if(mm!==m)return;
+    if((f.DateFacture+'').slice(0,7)!==cleMois(annee,m))return;
     const svc=svcOfChantier(f);
     res[svc].fact+=parseFloat(f.MontantFacture||0);
     res[svc].cout+=parseFloat(f.CoutMateriel||0)+parseFloat(f.CoutMainOeuvre||0);
@@ -3368,8 +3427,7 @@ function computeMargeMonth(m, chantiers, avoirs){
   (avoirs||[]).forEach(r=>{
     const f=r.fields;
     if(!f.Date)return;
-    const mm=parseInt((f.Date+'').split('-')[1],10);
-    if(mm!==m)return;
+    if((f.Date+'').slice(0,7)!==cleMois(annee,m))return;
     if(res[f.Service]) res[f.Service].avoir+=parseFloat(f.Montant||0);
   });
   const margePRGO=res.PRGO.fact-res.PRGO.cout-res.PRGO.avoir;
@@ -3398,7 +3456,7 @@ function renderMarge(){
     <span style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:1px">Mois analysé :</span>
     <select onchange="margeMonth=parseInt(this.value,10);render()"
       style="background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:'DM Mono',monospace;font-size:13px;padding:6px 10px;border-radius:var(--radius);outline:none">
-      ${MONTHS.map((mn,i)=>`<option value="${i+1}" ${i+1===m?'selected':''}>${mn} 2026</option>`).join('')}
+      ${MONTHS.map((mn,i)=>`<option value="${i+1}" ${i+1===m?'selected':''}>${mn} ${annee}</option>`).join('')}
     </select>`:''}
     <button class="btn btn-ghost" onclick="loadMargeData()">${margeCache.loading?'<span class="sync-spinner"></span> Chargement...':'🔄 Actualiser depuis Airtable'}</button>
   </div>`;
@@ -3492,7 +3550,7 @@ function renderMargeAnnuelBody(){
   const tauxAnnuel=totCA>0?(margeTotaleAn/totCA):null;
   const caNecessaireAn=(tauxAnnuel&&tauxAnnuel>0)?((totFG+totRD)/tauxAnnuel):null;
 
-  return `<div class="section-title">Synthèse annuelle 2026</div>
+  return `<div class="section-title">Synthèse annuelle ${annee}</div>
   <div class="stats-bar">
     <div class="stat-card"><div class="stat-label">Marge brute annuelle</div><div class="stat-value ${margeTotaleAn>=0?'positive':'negative'}">${fmt(margeTotaleAn)}</div></div>
     <div class="stat-card"><div class="stat-label">Frais généraux annuels</div><div class="stat-value negative">${fmt(totFG)}</div></div>
@@ -3737,14 +3795,13 @@ function submitFactureFournisseur(){
   if(taux==='libre' && montantTVAManuel<=0){notify('Montant de TVA requis pour la saisie libre','error');return;}
   const m=parseInt((dateEncaissement||date).split('-')[1],10);
   const jour=(dateEncaissement||date).split('-')[2];
-  if(!data[m])data[m]={};
-  if(!data[m][svc])data[m][svc]=[];
+  const an=anneeDe(dateEncaissement||date);
   const nouvelleFacture={id:Date.now().toString(36),date,dateEncaissement,libelle:libFinal,type:ffFlux,montant:amt,taux,montantTVAManuel,beneficiaire,palier:(recurrent||estDette)?'':palier,
     ordre:nextOrdre(),origine:recurrent?'Recurrent':'Manuel',chantierRef:''};
-  data[m][svc].push(nouvelleFacture);
+  donnees(an)[m][svc].push(nouvelleFacture);
 
   if(recurrent){
-    const moisKey=`2026-${String(m).padStart(2,'0')}`;
+    const moisKey=cleMois(an,m);
     dcData.charges.push({
       id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),
       nom:lib, organisme:beneficiaire||'', type:'mensuelle', montant:amt,
@@ -3771,8 +3828,8 @@ function submitFactureFournisseur(){
   updateBadges();render();
   const extras=[recurrent?'ajoutée aux récurrences':'',estDette?'ajoutée aux dettes':''].filter(Boolean).join(' + ');
   notify(extras
-    ?`Facture enregistrée dans ${MONTHS[m-1]} — ${svc} — ${fmt(amt)} — ${extras} de Dettes & Charges`
-    :`Facture enregistrée dans ${MONTHS[m-1]} — ${svc} — ${fmt(amt)}`,'success');
+    ?`Facture enregistrée dans ${MONTHS[m-1]} ${an} — ${svc} — ${fmt(amt)} — ${extras} de Dettes & Charges`
+    :`Facture enregistrée dans ${MONTHS[m-1]} ${an} — ${svc} — ${fmt(amt)}`,'success');
 }
 
 // -- Helpers REST génériques --
@@ -3835,6 +3892,12 @@ async function atCreateAll(table, fieldsArray){
   return created;
 }
 
+// -- Toutes les lignes, toutes années confondues (chargement, sauvegarde, contrôles) --
+function toutesLesLignes(){
+  const out=[];
+  Object.keys(parAnnee).map(Number).sort().forEach(y=>{for(let m=1;m<=12;m++)SERVICES.forEach(s=>(parAnnee[y][m][s.code]||[]).forEach(op=>out.push({op,y,m,svc:s.code})));});
+  return out;
+}
 // -- Chargement complet depuis Airtable --
 async function airtableLoadAll(){
   if(!airtableState.token||!airtableState.base){atSetStatus('idle','Airtable non configuré');return;}
@@ -3842,19 +3905,20 @@ async function airtableLoadAll(){
   airtableState.syncing=true;
   atSetStatus('warn','Chargement depuis Airtable...');
   try{
-    for(let m=1;m<=12;m++){data[m]={};SERVICES.forEach(s=>data[m][s.code]=[]);}
+    viderDonnees();
 
     const mouv=await atGetAll(AT_TABLES.mouvements);
     mouv.forEach(r=>{
       const f=r.fields,m=parseInt(f.Mois,10),svc=f.Service;
-      if(!m||!svc||!data[m]||!data[m][svc])return;
-      data[m][svc].push({id:r.id,date:f.Date||'',libelle:f.Libelle||'',type:f.Type||'E',
+      const cible=donnees(anneeDe(isValidDateStr(f.DateEncaissementPrevue)?f.DateEncaissementPrevue:f.Date,ANNEE_MIN));
+      if(!m||!svc||!cible[m]||!cible[m][svc])return;
+      cible[m][svc].push({id:r.id,date:f.Date||'',libelle:f.Libelle||'',type:f.Type||'E',
         montant:parseFloat(f.Montant||0),
         taux:(f.Taux==='libre')?'libre':((f.Taux===0||f.Taux)?parseFloat(f.Taux):20),
         montantTVAManuel:parseFloat(f.MontantTVAManuel||0),dateEncaissement:f.DateEncaissementPrevue||'',
         beneficiaire:f.Beneficiaire||'',verifieBanque:!!f.VerifieBanque,annonce:!!f.Annonce,recentDuplicate:!!f.RecentDuplicate,injectionPerso:!!f.InjectionPerso,ordre:(f.Ordre||f.Ordre===0)?f.Ordre:nextOrdre(),origine:f.Origine||'Manuel',chantierRef:f.ChantierRef||'',palier:f.Palier||'',sourceExcel:f.SourceExcel||'',propose:!!f.Propose});
     });
-    for(let mm=1;mm<=12;mm++)SERVICES.forEach(s=>(data[mm][s.code]||[]).forEach(op=>{if(op.ordre>__ordreSeq)__ordreSeq=op.ordre;}));
+    toutesLesLignes().forEach(({op})=>{if(op.ordre>__ordreSeq)__ordreSeq=op.ordre;});
 
     lsData.locataires=[];
     const locs=await atGetAll(AT_TABLES.locataires);
@@ -3913,7 +3977,7 @@ async function airtableLoadAll(){
       await atCreateAll(AT_TABLES.collaborateurs, collaborateurs.map(n=>({Nom:n})));
     }
 
-    updateBadges();render();
+    majAnnee();updateBadges();render();
     atSetStatus('ok','Données chargées depuis Airtable',new Date().toLocaleTimeString('fr-FR'));
     notify('Données Airtable chargées','success');
   }catch(e){
@@ -3951,9 +4015,10 @@ async function syncMouvementsAvecExcel(mouvFields, autoriserVide){
   const existing=await atGetAll(table);
   const excelExist=existing.filter(r=>r.fields.Origine==='Excel');
   const autres=existing.filter(r=>r.fields.Origine!=='Excel');
-  const moisExcel=new Set(excelExist.map(r=>parseInt(r.fields.Mois,10)));
+  const moisDe=f=>cleMois(anneeDe(isValidDateStr(f.DateEncaissementPrevue)?f.DateEncaissementPrevue:f.Date,ANNEE_MIN),parseInt(f.Mois,10));
+  const moisExcel=new Set(excelExist.map(r=>moisDe(r.fields)));
   const aCreer=mouvFields.filter(f=>f.Origine!=='Excel' &&
-    !(moisExcel.has(f.Mois) && f.Origine==='Recurrent' && String(f.Libelle||'').indexOf('[prévisionnel]')>=0));
+    !(moisExcel.has(moisDe(f)) && f.Origine==='Recurrent' && String(f.Libelle||'').indexOf('[prévisionnel]')>=0));
   if(aCreer.length===0 && autres.length>0 && !autoriserVide) return {skipped:true, table};
   const parSource={};
   excelExist.forEach(r=>{if(r.fields.SourceExcel)parSource[r.fields.SourceExcel]=r;});
@@ -4037,11 +4102,11 @@ async function airtableSaveAll(){
     // Paliers : la colonne "Palier" n'est envoyée que si elle existe dans Airtable,
     // pour qu'une colonne manquante ne fasse jamais échouer (ni doublonner) la sauvegarde.
     const palierUtilise={
-      mouvements:[...Array(12).keys()].some(i=>SERVICES.some(s=>(data[i+1][s.code]||[]).some(op=>op.palier))),
+      mouvements:toutesLesLignes().some(({op})=>op.palier),
       charges:dcData.charges.some(c=>c.palier),
       dettes:dcData.dettes.some(d=>d.palier)
     };
-    const proposeUtilise=[...Array(12).keys()].some(i=>SERVICES.some(s=>(data[i+1][s.code]||[]).some(op=>op.propose)));
+    const proposeUtilise=toutesLesLignes().some(({op})=>op.propose);
     const proposeOk=proposeUtilise?await atFieldExists(AT_TABLES.mouvements,'Propose'):false;
     const palierOk={mouvements:false,charges:false,dettes:false};
     const palierManquant=[];
@@ -4051,15 +4116,15 @@ async function airtableSaveAll(){
       if(!palierOk[k])palierManquant.push(AT_TABLES[k]);
     }
     let mouvFields=[];
-    for(let m=1;m<=12;m++)SERVICES.forEach(s=>(data[m][s.code]||[]).forEach(op=>{
-      mouvFields.push({Mois:m,Service:s.code,Date:op.date||'',Libelle:op.libelle||'',
+    toutesLesLignes().forEach(({op,m,svc})=>{
+      mouvFields.push({Mois:m,Service:svc,Date:op.date||'',Libelle:op.libelle||'',
         Type:op.type,Montant:op.montant,Taux:String((op.taux===0||op.taux)?op.taux:20),
         MontantTVAManuel:parseFloat(op.montantTVAManuel||0),DateEncaissementPrevue:op.dateEncaissement||null,
         Beneficiaire:op.beneficiaire||'',VerifieBanque:!!op.verifieBanque,Annonce:!!op.annonce,RecentDuplicate:!!op.recentDuplicate,InjectionPerso:!!op.injectionPerso,Ordre:op.ordre||0,Origine:op.origine||'Manuel',ChantierRef:op.chantierRef||'',
         ...((palierOk.mouvements && op.palier)?{Palier:op.palier}:{}),
         ...(op.sourceExcel?{SourceExcel:op.sourceExcel}:{}),
         ...((proposeOk && op.propose)?{Propose:true}:{})});
-    }));
+    });
     let r=await syncMouvementsAvecExcel(mouvFields, autoriserVidageMouvements);if(r.skipped)skippedTables.push('Mouvements');
     const attenduMouv=(r.attendu!=null)?r.attendu:mouvFields.length;
     autoriserVidageMouvements=false;
@@ -4146,12 +4211,7 @@ async function airtableSaveAll(){
 
 // -- Import automatique des acomptes/soldes depuis les chantiers acceptés --
 function chantierRefAlreadyImported(ref){
-  for(let m=1;m<=12;m++){
-    for(const s of SERVICES){
-      if((data[m][s.code]||[]).some(o=>o.chantierRef===ref)) return true;
-    }
-  }
-  return false;
+  return toutesLesLignes().some(({op})=>op.chantierRef===ref);
 }
 async function syncChantiers(){
   if(!airtableState.token||!airtableState.base){notify('Configure Airtable d\'abord (⚙ Airtable)','error');return;}
@@ -4161,7 +4221,7 @@ async function syncChantiers(){
     let added=0;
     // Un mois rempli depuis le classeur Excel fait référence : on n'y ajoute pas les échéances
     // chantier (elles y figurent déjà, sous le libellé du relevé), pour éviter les doublons.
-    const moisImporte=mm=>SERVICES.some(s=>(data[mm][s.code]||[]).some(o=>o.origine==='Import'));
+    const moisImporte=(cible,mm)=>SERVICES.some(s=>(cible[mm][s.code]||[]).some(o=>o.origine==='Import'));
     chantiers.forEach(r=>{
       const f=r.fields;
       const svc=(f.Region||'').toUpperCase().includes('LMPM')?'LMPM':'PRGO';
@@ -4170,10 +4230,9 @@ async function syncChantiers(){
       if(f.Acompte && f.DateAcompte){
         const ref=r.id+':acompte';
         if(!chantierRefAlreadyImported(ref)){
-          const mm=parseInt((f.DateAcompte+'').split('-')[1],10);
-          if(mm>=1&&mm<=12&&!moisImporte(mm)){
-            if(!data[mm][svc])data[mm][svc]=[];
-            data[mm][svc].push({id:'new_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
+          const mm=parseInt((f.DateAcompte+'').split('-')[1],10), cible=donnees(anneeDe(f.DateAcompte,ANNEE_MIN));
+          if(mm>=1&&mm<=12&&!moisImporte(cible,mm)){
+            cible[mm][svc].push({id:'new_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
               date:f.DateAcompte,libelle:`Acompte chantier — ${entreprise}`,type:'E',
               montant:parseFloat(f.Acompte),ordre:nextOrdre(),origine:'Chantier',chantierRef:ref});
             added++;
@@ -4183,10 +4242,9 @@ async function syncChantiers(){
       if(f.MontantFacture && f.DateFacture){
         const ref=r.id+':solde';
         if(!chantierRefAlreadyImported(ref)){
-          const mm=parseInt((f.DateFacture+'').split('-')[1],10);
-          if(mm>=1&&mm<=12&&!moisImporte(mm)){
-            if(!data[mm][svc])data[mm][svc]=[];
-            data[mm][svc].push({id:'new_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
+          const mm=parseInt((f.DateFacture+'').split('-')[1],10), cible=donnees(anneeDe(f.DateFacture,ANNEE_MIN));
+          if(mm>=1&&mm<=12&&!moisImporte(cible,mm)){
+            cible[mm][svc].push({id:'new_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
               date:f.DateFacture,libelle:`Solde chantier — ${entreprise}`,type:'E',
               montant:parseFloat(f.MontantFacture),ordre:nextOrdre(),origine:'Chantier',chantierRef:ref});
             added++;
