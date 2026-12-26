@@ -32,6 +32,7 @@
   .choix-annee button+button{border-left:1px solid var(--border);}
   .choix-annee button.actif{background:var(--accent);color:#fff;}
   tr.op-row.op-prevu td{background:#DDF3E4!important;color:#14532D!important;font-style:italic;border-top:1px dashed #3FB27F;border-bottom:1px dashed #3FB27F;font-size:12px;}
+  tr.op-row.op-prevu td input.td-date-input{background:#fff!important;color:#14532D!important;border:1px solid #3FB27F!important;font-weight:700;color-scheme:light;}
   /* Lecture plein écran d'un mois : seul le tableau reste, en consultation */
   #barre-lecture{display:none;}
   .titre-mois{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
@@ -1589,7 +1590,7 @@ function renderMonth(m){
     :`<table style="zoom:${modeLecture?zoomLecture:tableZoom}%"><thead><tr><th></th><th title="Vérifié sur le compte bancaire">✓ Banque</th><th title="Annoncé (CB, virement…) mais pas encore visible sur le compte">📢 Annoncé</th><th title="Information seule — n'a aucun effet sur le classement ni le solde">Date factu. (info)</th><th title="Détermine le mois de classement, le tri et la TVA">Encaiss./Paiement</th><th>Service</th><th>Libellé</th><th>Type</th><th style="text-align:right">Montant TTC</th><th style="text-align:center">TVA</th><th style="text-align:right">Montant TVA</th><th style="text-align:right">Solde</th><th></th></tr></thead>
     <tbody>${(()=>{
       const opsDisplay=opsSearchQuery?ops.filter(o=>(o.libelle||'').toLowerCase().includes(opsSearchQuery.toLowerCase())):ops;
-      const opRowHtml=(op,weekBg)=>{if(estChantierPrevuMasque(op,m))return ligneChantierPrevu(op);const s=SERVICES.find(x=>x.code===op.service)||SERVICES[0];
+      const opRowHtml=(op,weekBg)=>{if(estChantierPrevuMasque(op,m))return ligneChantierPrevu(op,m);const s=SERVICES.find(x=>x.code===op.service)||SERVICES[0];
         const rowBg=op.verifieBanque?(op.service==='CC'?'rgba(56,189,248,0.55)':'rgba(255,122,0,0.62)'):weekBg;
         const annonceEntreeClass=(op.type==='E' && (op.annonce||op.verifieBanque))?' op-annonce-entree':'';
         const entreeRoseClass=(op.type==='E' && !op.annonce && !op.verifieBanque)?' op-entree-rose':'';
@@ -1932,7 +1933,7 @@ function updateOpDateEnc(m,svc,id,newDate){
   const newMonth=parseInt(newDate.split('-')[1],10), an=anneeDe(newDate);
   if(newMonth && (newMonth!==m || an!==annee)){
     data[m][svc]=data[m][svc].filter(o=>o.id!==id);
-    donnees(an)[newMonth][svc].push(op);
+    rangerLigne(op,an,newMonth,svc);
     updateBadges();render();
     notify(`Déplacé vers ${MONTHS[newMonth-1]} ${an} — ${op.libelle}`,"success");
   } else {
@@ -2141,12 +2142,31 @@ function encaissementReelChantier(op,m){
   }
   return null;
 }
-// Ligne en lecture seule d'un encaissement chantier prévu (13 cellules, comme les autres lignes)
-function ligneChantierPrevu(op){
-  const d=refDate(op), j=d?d.split('-').reverse().join('/'):'—', retard=d && d<todayStr();
+// Date d'un encaissement chantier prévu : validée en quittant la case, avec Entrée, ou 1,5 s après le dernier
+// changement (pour ne pas déplacer la ligne pendant qu'on tape l'année).
+let minuterieDatePrevu=null;
+function saisieDatePrevu(el,m,svc,id,tout){
+  clearTimeout(minuterieDatePrevu);
+  const appliquer=()=>{
+    const op=findOp(m,svc,id), v=el.value;
+    if(!op || !isValidDateStr(v) || v===refDate(op))return;
+    const y=parseInt(v.slice(0,4),10);if(y<ANNEE_MIN || y>ANNEE_MAX)return;
+    const nm=parseInt(v.slice(5,7),10), reste=nm===m && y===annee;
+    updateOpDateEnc(m,svc,id,v);
+    const j=v.split('-').reverse().join('/');
+    notify(anneePasCommencee(y)
+      ?`${op.libelle} : reporté au ${j}. Il réapparaîtra dans ${MONTHS[nm-1]} ${y} à partir du 1er janvier`
+      :`${op.libelle} : ${reste?'nouvelle date':'déplacé dans '+MONTHS[nm-1]+' '+y+','} ${j}`,'success');
+  };
+  if(tout)appliquer();else minuterieDatePrevu=setTimeout(appliquer,1500);
+}
+// Ligne d'un encaissement chantier prévu (13 cellules, comme les autres lignes) : seule la date est modifiable
+function ligneChantierPrevu(op,m){
+  const d=refDate(op), retard=d && d<todayStr();
   return `<tr class="op-row op-prevu" data-op-id="${op.id}" title="Encaissement prévu, venant de Gestion chantiers. Il disparaît dès que Carole saisit l'encaissement réel (même chantier, même montant).">
     <td></td><td style="text-align:center;font-weight:700;white-space:nowrap">📥 Prévu</td><td></td><td></td>
-    <td>${j}${retard?' ⏰':''}</td><td>${op.service}</td><td>${echHtml(op.libelle)}${retard?' — en retard':''}</td><td>Entrée</td>
+    <td><input type="date" class="td-date-input" style="width:125px;cursor:pointer" value="${d||''}" title="Changer la date d'encaissement prévue" aria-label="Date d'encaissement prévue"
+      onchange="saisieDatePrevu(this,${m},'${op.service}','${op.id}')" onblur="saisieDatePrevu(this,${m},'${op.service}','${op.id}',true)" onkeydown="if(event.key==='Enter')this.blur()">${retard?' ⏰':''}</td><td>${op.service}</td><td>${echHtml(op.libelle)}${retard?' — en retard':''}</td><td>Entrée</td>
     <td style="text-align:right;white-space:nowrap">+ ${op.montant.toFixed(2)}</td><td></td><td style="text-align:right">${fmt(op.montantTVA)}</td>
     <td class="td-solde ${op.solde>=0?'positive':'negative'}">${fmt(op.solde)}</td><td></td></tr>`;
 }
