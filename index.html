@@ -31,6 +31,38 @@
   .choix-annee button{background:var(--surface2);color:var(--muted);border:none;padding:8px 12px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;}
   .choix-annee button+button{border-left:1px solid var(--border);}
   .choix-annee button.actif{background:var(--accent);color:#fff;}
+  /* Lecture plein écran d'un mois : seul le tableau reste, en consultation */
+  #barre-lecture{display:none;}
+  .titre-mois{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+  body.lecture{overflow:hidden;}
+  body.lecture .app-header,body.lecture .drive-bar,body.lecture .sidebar{display:none;}
+  body.lecture .main{padding:0;overflow:hidden;}
+  body.lecture .layout{min-height:0;}
+  body.lecture #page-content{display:flex;flex-direction:column;height:100vh;height:100dvh;}
+  body.lecture #page-content>*:not(#barre-lecture):not(.tableau-mois){display:none;}
+  body.lecture #barre-lecture{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding:8px 14px;background:var(--surface);border-bottom:1px solid var(--border);}
+  #barre-lecture .bl-titre{font-size:18px;font-weight:800;min-width:150px;text-align:center;}
+  #barre-lecture .bl-grp{display:flex;align-items:center;gap:6px;}
+  #barre-lecture .bl-chiffres{display:flex;gap:4px 18px;flex-wrap:wrap;font-size:13px;color:var(--muted);flex:1;}
+  #barre-lecture .bl-chiffres b{font-family:'DM Mono',monospace;font-size:15px;}
+  body.lecture .tableau-mois{flex:1;min-height:0;overflow:auto!important;margin:0;border:none;border-radius:0;}
+  body.lecture .tableau-mois .table-header-bar{display:none;}
+  body.lecture .tableau-mois thead th{position:sticky;top:0;z-index:5;background:var(--surface2);}
+  body.lecture .tableau-mois.light-table thead th{background:#E3E7EB;}
+  body.lecture .op-row{pointer-events:none;}
+  body.lecture .op-row input,body.lecture .op-row select{border-color:transparent!important;background:transparent!important;appearance:none;-webkit-appearance:none;}
+  body.lecture .op-row input[type=checkbox]{appearance:auto;-webkit-appearance:auto;}
+  body.lecture .op-row input::-webkit-calendar-picker-indicator{display:none;}
+  body.lecture .op-row .drag-handle,body.lecture .op-row td:last-child>*,body.lecture .op-row .benef-vide{display:none;}
+  body.lecture .op-row .champ-libelle{min-width:560px!important;}
+  body.lecture .tableau-mois .op-row td input:not([type=checkbox]),body.lecture .tableau-mois .op-row td select{border-color:transparent!important;background:transparent!important;}
+  body.lecture .op-row td{padding-top:5px;padding-bottom:5px;}
+  /* colonnes secondaires (poignée, date de facturation, taux de TVA, boutons) et paliers vides masqués */
+  body.lecture .tableau-mois :is(thead th,.op-row td):is(:nth-child(1),:nth-child(4),:nth-child(10),:nth-child(13)){font-size:0;padding-left:0;padding-right:0;width:0;}
+  body.lecture .op-row td:is(:nth-child(4),:nth-child(10))>*{display:none;}
+  body.lecture .op-row select:has(option[value=""]:checked){display:none;}
+  body.lecture .tableau-mois>div:not(.empty-state){display:none;}
+  body.lecture .ecart-semaine{height:10px!important;background:transparent!important;}
   .header-actions{display:flex;gap:10px;align-items:center;}
   .layout{display:flex;min-height:calc(100vh - 60px);}
   .sidebar{width:240px;flex-shrink:0;background:var(--surface);border-right:1px solid var(--border);
@@ -1079,7 +1111,72 @@ function switchView(v,btn){
   render();
 }
 
+// ══════════════════════════════════════════════
+// LECTURE PLEIN ÉCRAN DU MOIS AFFICHÉ (consultation seule)
+// ══════════════════════════════════════════════
+let modeLecture=false, zoomLecture=100;
+function ouvrirLecture(){
+  modeLecture=true;scrollToLastReconciled=true;
+  const el=document.documentElement;
+  if(el.requestFullscreen)el.requestFullscreen().then(ajusterLecture).catch(()=>{}); // refusé : la page occupe quand même toute la fenêtre
+  render();ajusterLecture();
+}
+function fermerLecture(){
+  if(!modeLecture)return;
+  modeLecture=false;
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  render();
+}
+// Choisit la taille pour que toutes les colonnes tiennent dans la largeur de l'écran
+function ajusterLecture(){
+  if(!modeLecture)return;
+  const w=document.querySelector('.tableau-mois'), t=w&&w.querySelector('table');if(!t)return;
+  t.style.width='auto';t.style.zoom='100%';
+  zoomLecture=Math.max(50,Math.min(150,Math.floor(w.clientWidth/t.offsetWidth*100)));
+  t.style.width='';t.style.zoom=zoomLecture+'%';
+  const z=document.getElementById('bl-zoom');if(z)z.textContent=zoomLecture+' %';
+}
+function changerZoomLecture(d){
+  zoomLecture=Math.max(50,Math.min(200,zoomLecture+d));
+  const t=document.querySelector('.tableau-mois table');if(t)t.style.zoom=zoomLecture+'%';
+  document.getElementById('bl-zoom').textContent=zoomLecture+' %';
+}
+function moisLecture(d){
+  let m=view+d,y=annee;
+  if(m<1){m=12;y--;}else if(m>12){m=1;y++;}
+  if(!listeAnnees().includes(y))return;
+  if(y!==annee)changerAnnee(y,true);
+  switchView(m,document.querySelector(`.month-btn[data-month="${m}"]`));
+  ajusterLecture();
+}
+function barreLecture(m,ops){
+  if(!modeLecture)return '';
+  const tous=computeMonthOps(m);
+  const som=t=>ops.filter(o=>o.type===t && o.service!=='CC').reduce((s,o)=>s+o.montant,0);
+  const fin=tous.length?tous[tous.length-1].solde:soldeDebutMois(m);
+  const b='class="btn btn-ghost" style="padding:6px 12px;font-size:14px"';
+  return `<div id="barre-lecture">
+    <div class="bl-grp"><button ${b} title="Mois précédent" aria-label="Mois précédent" onclick="moisLecture(-1)">◀</button><span class="bl-titre">${MONTHS[m-1]} ${annee}</span><button ${b} title="Mois suivant" aria-label="Mois suivant" onclick="moisLecture(1)">▶</button></div>
+    <div class="bl-chiffres">${currentSvc!=='ALL'||opsSearchQuery?`<span style="color:var(--lm)">Filtre actif : ${currentSvc!=='ALL'?currentSvc:''} ${echHtml(opsSearchQuery)}</span>`:''}
+      <span>Entrées <b style="color:var(--income)">${fmt(som('E'))}</b></span><span>Sorties <b style="color:var(--expense)">${fmt(som('D'))}</b></span>
+      <span>Solde fin de mois <b style="color:${fin>=0?'var(--income)':'var(--expense)'}">${fmt(fin)}</b></span></div>
+    <div class="bl-grp"><button ${b} aria-label="Réduire" onclick="changerZoomLecture(-10)">−</button><span id="bl-zoom" style="font-size:12px;color:var(--muted);min-width:46px;text-align:center">${zoomLecture} %</span><button ${b} aria-label="Agrandir" onclick="changerZoomLecture(10)">+</button>
+      <button ${b} onclick="toggleTableTheme()">${tableTheme==='light'?'🌙 Fond sombre':'☀️ Fond blanc'}</button>
+      <button class="btn btn-primary" onclick="fermerLecture()">✕ Quitter</button></div>
+  </div>`;
+}
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)fermerLecture();});
+window.addEventListener('resize',ajusterLecture);
+document.addEventListener('keydown',e=>{
+  if(!modeLecture)return;
+  if(e.key==='Escape')fermerLecture();
+  else if(e.key==='ArrowLeft')moisLecture(-1);
+  else if(e.key==='ArrowRight')moisLecture(1);
+});
+
 function render(){
+  if(typeof view!=='number' && modeLecture){fermerLecture();return;}
+  document.body.classList.toggle('lecture',modeLecture);
   if(view==="annual")renderAnnual();
   else if(view==="ls")renderLS();
   else if(view==="dc")renderDC();
@@ -1319,7 +1416,8 @@ function renderMonth(m){
   const tvaADeclarerEnc=tvaCollecteeEnc-tvaDeductibleEnc;
 
   document.getElementById("page-content").innerHTML=`
-  <div class="page-title">${mn} ${annee}</div>
+  ${barreLecture(m,ops)}
+  <div class="titre-mois"><div class="page-title">${mn} ${annee}</div><button class="btn btn-primary" onclick="ouvrirLecture()">⛶ Plein écran</button></div>
   <div class="page-sub">${ops.length} opération(s) saisie(s)</div>
   ${lsAlert.length>0?`<div class="fact-alert">🏠 &nbsp;<strong>${lsAlert.length} loyer(s) LS en attente</strong> — <a href="#" onclick="switchView('ls',document.querySelector('.ls-btn'));return false" style="color:var(--ls)">Aller au tableau LS →</a></div>`:''}
   <div class="stats-bar">
@@ -1446,7 +1544,7 @@ function renderMonth(m){
       </div>`:''}
     </div>
   </div>
-  <div class="table-wrap${tableTheme==='light'?' light-table':''}" style="overflow-x:auto">
+  <div class="table-wrap tableau-mois${tableTheme==='light'?' light-table':''}" style="overflow-x:auto">
     <div class="table-header-bar">
       <span class="table-title">Opérations — ${mn}</span>
       <div style="display:flex;align-items:center;gap:8px">
@@ -1466,7 +1564,7 @@ function renderMonth(m){
       </div>
     </div>
     ${ops.length===0?`<div class="empty-state"><div class="empty-icon">📭</div>Aucune opération pour ${mn}</div>`
-    :`<table style="zoom:${tableZoom}%"><thead><tr><th></th><th title="Vérifié sur le compte bancaire">✓ Banque</th><th title="Annoncé (CB, virement…) mais pas encore visible sur le compte">📢 Annoncé</th><th title="Information seule — n'a aucun effet sur le classement ni le solde">Date factu. (info)</th><th title="Détermine le mois de classement, le tri et la TVA">Encaiss./Paiement</th><th>Service</th><th>Libellé</th><th>Type</th><th style="text-align:right">Montant TTC</th><th style="text-align:center">TVA</th><th style="text-align:right">Montant TVA</th><th style="text-align:right">Solde</th><th></th></tr></thead>
+    :`<table style="zoom:${modeLecture?zoomLecture:tableZoom}%"><thead><tr><th></th><th title="Vérifié sur le compte bancaire">✓ Banque</th><th title="Annoncé (CB, virement…) mais pas encore visible sur le compte">📢 Annoncé</th><th title="Information seule — n'a aucun effet sur le classement ni le solde">Date factu. (info)</th><th title="Détermine le mois de classement, le tri et la TVA">Encaiss./Paiement</th><th>Service</th><th>Libellé</th><th>Type</th><th style="text-align:right">Montant TTC</th><th style="text-align:center">TVA</th><th style="text-align:right">Montant TVA</th><th style="text-align:right">Solde</th><th></th></tr></thead>
     <tbody>${(()=>{
       const opsDisplay=opsSearchQuery?ops.filter(o=>(o.libelle||'').toLowerCase().includes(opsSearchQuery.toLowerCase())):ops;
       const opRowHtml=(op,weekBg)=>{const s=SERVICES.find(x=>x.code===op.service)||SERVICES[0];
@@ -1488,8 +1586,8 @@ function renderMonth(m){
         <td><select class="td-date-input" style="width:78px;color:${s.color};font-weight:700" onchange="updateOpService(${m},'${op.service}','${op.id}',this.value)">
           ${SERVICES.map(sv=>`<option value="${sv.code}" ${sv.code===op.service?'selected':''}>${sv.code}</option>`).join('')}
         </select></td>
-        <td><input type="text" class="td-date-input" style="width:100%;min-width:380px" value="${(op.libelle||'').replace(/"/g,'&quot;')}" onchange="updateOpLibelle(${m},'${op.service}','${op.id}',this.value)">${op.origine==='Chantier'?' <span title="Importé depuis un chantier accepté" style="font-size:11px">🏗</span>':''}${op.origine==='Historique'?' <span title="Ligne historique globale" style="font-size:11px">🕐</span>':''}${op.origine==='Recurrent'?' <span title="Facture récurrente — voir Dettes & Charges" style="font-size:11px">🔁</span>':''}${op.propose?` <span title="Règlement proposé : fait passer le solde sous le tapis, en attente de validation de ${VALIDEUR}" style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:9px;background:#2A1F3D;color:#C9A8EC;white-space:nowrap">📝 Proposé</span>${estValideur()?` <button class="btn-ghost" style="font-size:10px;padding:1px 6px;color:var(--income)" title="Valider ce règlement" onclick="validerPropose(${m},'${op.service}','${op.id}')">✓ Valider</button>`:''}`:''}
-        <select class="td-date-input" style="width:110px;font-size:10px;color:var(--accent)" title="Bénéficiaire (paiement à un collaborateur)" onchange="updateOpBeneficiaire(${m},'${op.service}','${op.id}',this.value)">
+        <td><input type="text" class="td-date-input champ-libelle" style="width:100%;min-width:380px" value="${(op.libelle||'').replace(/"/g,'&quot;')}" onchange="updateOpLibelle(${m},'${op.service}','${op.id}',this.value)">${op.origine==='Chantier'?' <span title="Importé depuis un chantier accepté" style="font-size:11px">🏗</span>':''}${op.origine==='Historique'?' <span title="Ligne historique globale" style="font-size:11px">🕐</span>':''}${op.origine==='Recurrent'?' <span title="Facture récurrente — voir Dettes & Charges" style="font-size:11px">🔁</span>':''}${op.propose?` <span title="Règlement proposé : fait passer le solde sous le tapis, en attente de validation de ${VALIDEUR}" style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:9px;background:#2A1F3D;color:#C9A8EC;white-space:nowrap">📝 Proposé</span>${estValideur()?` <button class="btn-ghost" style="font-size:10px;padding:1px 6px;color:var(--income)" title="Valider ce règlement" onclick="validerPropose(${m},'${op.service}','${op.id}')">✓ Valider</button>`:''}`:''}
+        <select class="td-date-input${op.beneficiaire?'':' benef-vide'}" style="width:110px;font-size:10px;color:var(--accent)" title="Bénéficiaire (paiement à un collaborateur)" onchange="updateOpBeneficiaire(${m},'${op.service}','${op.id}',this.value)">
           <option value="">👤 —</option>
           ${collaborateurs.map(c=>`<option value="${c}" ${c===op.beneficiaire?'selected':''}>👤 ${c}</option>`).join('')}
         </select>${(op.service==='CC' && op.type==='E' && op.injectionPerso)?` <span title="Injection personnelle — fixé à la saisie, hors réservoir et hors solde" style="font-size:10px;color:#C9A85C;white-space:nowrap">💰 Injection perso (hors solde)</span>`:''}</td>
@@ -1555,7 +1653,7 @@ function renderMonth(m){
         const weekBg=weekBands[wi%2];
         const lbl=(d)=>`${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}`;
         if(firstWeekDone){
-          out+=compactMode?`<tr><td colspan="13" style="height:10px;background:transparent;padding:0;border:none"></td></tr>`:`<tr><td colspan="13" style="height:4cm;background:#FFFFFF;padding:0;border:none"></td></tr>`;
+          out+=compactMode?`<tr><td colspan="13" style="height:10px;background:transparent;padding:0;border:none"></td></tr>`:`<tr><td colspan="13" class="ecart-semaine" style="height:4cm;background:#FFFFFF;padding:0;border:none"></td></tr>`;
         }
         firstWeekDone=true;
         out+=`<tr style="background:rgba(88,166,255,0.28)">
