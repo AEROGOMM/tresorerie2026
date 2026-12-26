@@ -54,11 +54,18 @@
   body.lecture .op-row input[type=checkbox]{appearance:auto;-webkit-appearance:auto;}
   body.lecture .op-row input::-webkit-calendar-picker-indicator{display:none;}
   body.lecture .op-row .drag-handle,body.lecture .op-row td:last-child>*,body.lecture .op-row .benef-vide{display:none;}
-  body.lecture .op-row .champ-libelle{min-width:560px!important;}
+  body.lecture .op-row .champ-libelle{min-width:520px!important;}
   body.lecture .tableau-mois .op-row td input:not([type=checkbox]),body.lecture .tableau-mois .op-row td select{border-color:transparent!important;background:transparent!important;}
-  body.lecture .op-row td{padding-top:5px;padding-bottom:5px;}
+  /* même texte que la feuille de Carole : une seule taille (12 px à 100 %), lignes de 23 px */
+  body.lecture .tableau-mois .op-row td,body.lecture .tableau-mois .op-row td *{font-family:Calibri,Carlito,'Segoe UI',Arial,sans-serif!important;font-size:12px!important;font-weight:400!important;line-height:16px;letter-spacing:0;}
+  body.lecture .tableau-mois .op-row td{padding:3px 8px;height:23px;white-space:nowrap;}
+  body.lecture .tableau-mois .op-row td input:not([type=checkbox]),body.lecture .tableau-mois .op-row td select{padding:0!important;border-width:0!important;height:16px;}
+  body.lecture .tableau-mois .op-row td input[type=checkbox]{width:12px!important;height:12px!important;margin:0;vertical-align:middle;}
+  body.lecture .tableau-mois .op-row td br{display:none;}
+  body.lecture .tableau-mois .op-row td select{width:auto!important;margin-right:6px;}
+  body.lecture .tableau-mois thead th{padding:4px 8px;}
   /* colonnes secondaires (poignée, date de facturation, taux de TVA, boutons) et paliers vides masqués */
-  body.lecture .tableau-mois :is(thead th,.op-row td):is(:nth-child(1),:nth-child(4),:nth-child(10),:nth-child(13)){font-size:0;padding-left:0;padding-right:0;width:0;}
+  body.lecture .tableau-mois :is(thead th,.op-row td):is(:nth-child(1),:nth-child(4),:nth-child(10),:nth-child(13)){font-size:0!important;padding-left:0;padding-right:0;width:0;}
   body.lecture .op-row td:is(:nth-child(4),:nth-child(10))>*{display:none;}
   body.lecture .op-row select:has(option[value=""]:checked){display:none;}
   body.lecture .tableau-mois>div:not(.empty-state){display:none;}
@@ -1124,7 +1131,7 @@ function switchView(v,btn){
 // ══════════════════════════════════════════════
 // LECTURE PLEIN ÉCRAN DU MOIS AFFICHÉ (consultation seule)
 // ══════════════════════════════════════════════
-let modeLecture=false, zoomLecture=100;
+let modeLecture=false, zoomLecture=(()=>{try{return parseInt(localStorage.getItem('treso_zoom_lecture'),10)||100;}catch(e){return 100;}})();
 function ouvrirLecture(){
   modeLecture=true;scrollToLastReconciled=true;
   const el=document.documentElement;
@@ -1137,19 +1144,16 @@ function fermerLecture(){
   if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
   render();
 }
-// Choisit la taille pour que toutes les colonnes tiennent dans la largeur de l'écran
+// 100 % = taille de la feuille de Carole ; le réglage choisi avec − / + est gardé sur l'appareil
 function ajusterLecture(){
   if(!modeLecture)return;
-  const w=document.querySelector('.tableau-mois'), t=w&&w.querySelector('table');if(!t)return;
-  t.style.width='auto';t.style.zoom='100%';
-  zoomLecture=Math.max(50,Math.min(150,Math.floor(w.clientWidth/t.offsetWidth*100)));
-  t.style.width='';t.style.zoom=zoomLecture+'%';
+  const t=document.querySelector('.tableau-mois table');if(t)t.style.zoom=zoomLecture+'%';
   const z=document.getElementById('bl-zoom');if(z)z.textContent=zoomLecture+' %';
 }
 function changerZoomLecture(d){
   zoomLecture=Math.max(50,Math.min(200,zoomLecture+d));
-  const t=document.querySelector('.tableau-mois table');if(t)t.style.zoom=zoomLecture+'%';
-  document.getElementById('bl-zoom').textContent=zoomLecture+' %';
+  try{localStorage.setItem('treso_zoom_lecture',String(zoomLecture));}catch(e){}
+  ajusterLecture();
 }
 function moisLecture(d){
   let m=view+d,y=annee;
