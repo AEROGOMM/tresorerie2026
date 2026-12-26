@@ -31,6 +31,7 @@
   .choix-annee button{background:var(--surface2);color:var(--muted);border:none;padding:8px 12px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;}
   .choix-annee button+button{border-left:1px solid var(--border);}
   .choix-annee button.actif{background:var(--accent);color:#fff;}
+  tr.op-row.op-prevu td{background:#DDF3E4!important;color:#14532D!important;font-style:italic;border-top:1px dashed #3FB27F;border-bottom:1px dashed #3FB27F;font-size:12px;}
   /* Lecture plein écran d'un mois : seul le tableau reste, en consultation */
   #barre-lecture{display:none;}
   .titre-mois{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
@@ -1399,6 +1400,13 @@ function getPending(mKey){
 function fmtISOLocal(d){
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
+// Opérations rangées dans ce mois mais datées d'un autre mois (ancienne date recopiée dans la fiche) :
+// elles comptent dans le solde, donc on leur donne un bloc visible avant la première ou après la dernière semaine.
+function blocsHorsMois(m){
+  const a=new Date(annee,m-1,1), b=new Date(annee,m,0);
+  return {avant:{horsMois:true,start:a,end:a,startStr:'',endStr:fmtISOLocal(new Date(annee,m-1,0)),label:'⚠️ Date antérieure au mois, à vérifier dans la fiche'},
+          apres:{horsMois:true,start:b,end:b,startStr:fmtISOLocal(new Date(annee,m,1)),endStr:'9999-12-31',label:'⚠️ Date postérieure au mois, à vérifier dans la fiche'}};
+}
 function getWeeksOfMonth(m){
   const year=annee;
   const firstDay=new Date(year,m-1,1);
@@ -1458,12 +1466,13 @@ function renderMonth(m){
       if(w.start<moisDebutClip){w.start=new Date(moisDebutClip);w.startStr=fmtISOLocal(w.start);}
       if(w.end>moisFinClip){w.end=new Date(moisFinClip);w.endStr=fmtISOLocal(w.end);}
     });
+    {const h=blocsHorsMois(m),aDes=w=>ops.some(o=>refDate(o)>=w.startStr && refDate(o)<=w.endStr && o.service!=='CC');if(aDes(h.avant))semaines.unshift(h.avant);if(aDes(h.apres))semaines.push(h.apres);}
     const lignes=semaines.map(w=>{
       const opsSemaine=ops.filter(o=>{const d=refDate(o);return d>=w.startStr && d<=w.endStr && o.service!=='CC';});
       const wE=opsSemaine.filter(o=>o.type==='E').reduce((s,o)=>s+o.montant,0);
       const wD=opsSemaine.filter(o=>o.type==='D').reduce((s,o)=>s+o.montant,0);
       const lbl=(d)=>`${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}`;
-      return {label:`${lbl(w.start)} → ${lbl(w.end)}`, wE, wD, tp:totauxPaliers(opsSemaine)};
+      return {label:w.horsMois?w.label:`${lbl(w.start)} → ${lbl(w.end)}`, wE, wD, tp:totauxPaliers(opsSemaine)};
     }).filter(l=>l.wE!==0||l.wD!==0);
     if(lignes.length===0)return '';
     const totSemE=lignes.reduce((s,l)=>s+l.wE,0), totSemD=lignes.reduce((s,l)=>s+l.wD,0);
@@ -1580,7 +1589,7 @@ function renderMonth(m){
     :`<table style="zoom:${modeLecture?zoomLecture:tableZoom}%"><thead><tr><th></th><th title="Vérifié sur le compte bancaire">✓ Banque</th><th title="Annoncé (CB, virement…) mais pas encore visible sur le compte">📢 Annoncé</th><th title="Information seule — n'a aucun effet sur le classement ni le solde">Date factu. (info)</th><th title="Détermine le mois de classement, le tri et la TVA">Encaiss./Paiement</th><th>Service</th><th>Libellé</th><th>Type</th><th style="text-align:right">Montant TTC</th><th style="text-align:center">TVA</th><th style="text-align:right">Montant TVA</th><th style="text-align:right">Solde</th><th></th></tr></thead>
     <tbody>${(()=>{
       const opsDisplay=opsSearchQuery?ops.filter(o=>(o.libelle||'').toLowerCase().includes(opsSearchQuery.toLowerCase())):ops;
-      const opRowHtml=(op,weekBg)=>{const s=SERVICES.find(x=>x.code===op.service)||SERVICES[0];
+      const opRowHtml=(op,weekBg)=>{if(estChantierPrevuMasque(op,m))return ligneChantierPrevu(op);const s=SERVICES.find(x=>x.code===op.service)||SERVICES[0];
         const rowBg=op.verifieBanque?(op.service==='CC'?'rgba(56,189,248,0.55)':'rgba(255,122,0,0.62)'):weekBg;
         const annonceEntreeClass=(op.type==='E' && (op.annonce||op.verifieBanque))?' op-annonce-entree':'';
         const entreeRoseClass=(op.type==='E' && !op.annonce && !op.verifieBanque)?' op-entree-rose':'';
@@ -1638,6 +1647,7 @@ function renderMonth(m){
         if(w.start<moisDebutClipT){w.start=new Date(moisDebutClipT);w.startStr=fmtISOLocal(w.start);}
         if(w.end>moisFinClipT){w.end=new Date(moisFinClipT);w.endStr=fmtISOLocal(w.end);}
       });
+      {const h=blocsHorsMois(m);weeks.unshift(h.avant);weeks.push(h.apres);} // les blocs vides ne s'affichent pas
       const todayStr2=fmtISOLocal(new Date());
       const weekBands=tableTheme==='light'?['#FFFFFF','#EFF1F3']:['var(--surface)','var(--surface3)']; // aplat franc, alterne une semaine sur deux
       let out='';
@@ -1657,12 +1667,12 @@ function renderMonth(m){
       let firstWeekDone=false;
       weeks.forEach((w,wi)=>{
         const weekOpsTous=opsDisplay.filter(o=>{const d=refDate(o);return d>=w.startStr && d<=w.endStr;});
-        const weekOps=weekOpsTous.filter(o=>!estChantierPrevuMasque(o,m));
+        const weekOps=weekOpsTous; // les chantiers prévus ont leur propre ligne, pour que chaque saut du solde soit visible
         const wChantierPrevu=weekOpsTous.filter(o=>estChantierPrevuMasque(o,m)).reduce((s,o)=>s+o.montant,0);
         if(weekOpsTous.length===0)return;
         const wE=weekOpsTous.filter(o=>o.type==='E' && o.service!=='CC').reduce((s,o)=>s+o.montant,0);
         const wD=weekOps.filter(o=>o.type==='D' && o.service!=='CC').reduce((s,o)=>s+o.montant,0);
-        const isCurrent=todayStr2>=w.startStr && todayStr2<=w.endStr;
+        const isCurrent=!w.horsMois && todayStr2>=w.startStr && todayStr2<=w.endStr;
         const weekBg=weekBands[wi%2];
         const lbl=(d)=>`${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}`;
         if(firstWeekDone){
@@ -1671,7 +1681,7 @@ function renderMonth(m){
         firstWeekDone=true;
         out+=`<tr style="background:rgba(88,166,255,0.28)">
           <td colspan="13" style="padding:8px 12px;font-size:11px;font-weight:700;border-top:2px solid var(--accent)">
-            📅 Semaine du ${lbl(w.start)} au ${lbl(w.end)} ${isCurrent?'<span style="color:var(--accent)">— semaine en cours</span>':''}
+            ${w.horsMois?w.label:`📅 Semaine du ${lbl(w.start)} au ${lbl(w.end)}`} ${isCurrent?'<span style="color:var(--accent)">— semaine en cours</span>':''}
             &nbsp;·&nbsp; Entrées <span style="color:var(--income)">${fmt(wE)}</span>${wChantierPrevu>0?` <span style="font-weight:400;color:var(--muted)">(dont 📥 chantiers prévus ${fmt(wChantierPrevu)})</span>`:''}
             &nbsp;·&nbsp; Sorties <span style="color:var(--expense)">${fmt(wD)}</span>
             &nbsp;·&nbsp; Résultat <span style="color:${wE-wD>=0?'var(--income)':'var(--expense)'}">${fmt(wE-wD)}</span>
@@ -1684,7 +1694,7 @@ function renderMonth(m){
         const cleSem=`${m}-${w.startStr}`;
         const ouverte=!!semainesOuvertes[cleSem];
         const moisEnCours=annee===anneeReelle() && moisReel()===m;
-        const semPassee=moisEnCours && w.endStr<todayStr2;
+        const semPassee=!w.horsMois && moisEnCours && w.endStr<todayStr2;
         let visibles=weekOps;
         if(compactMode && !ouverte) visibles=semPassee?[]:weekOps.filter(op=>!op.verifieBanque);
         const masquees=weekOps.length-visibles.length;
@@ -2130,6 +2140,15 @@ function encaissementReelChantier(op,m){
     }}
   }
   return null;
+}
+// Ligne en lecture seule d'un encaissement chantier prévu (13 cellules, comme les autres lignes)
+function ligneChantierPrevu(op){
+  const d=refDate(op), j=d?d.split('-').reverse().join('/'):'—', retard=d && d<todayStr();
+  return `<tr class="op-row op-prevu" data-op-id="${op.id}" title="Encaissement prévu, venant de Gestion chantiers. Il disparaît dès que Carole saisit l'encaissement réel (même chantier, même montant).">
+    <td></td><td style="text-align:center;font-weight:700;white-space:nowrap">📥 Prévu</td><td></td><td></td>
+    <td>${j}${retard?' ⏰':''}</td><td>${op.service}</td><td>${echHtml(op.libelle)}${retard?' — en retard':''}</td><td>Entrée</td>
+    <td style="text-align:right;white-space:nowrap">+ ${op.montant.toFixed(2)}</td><td></td><td style="text-align:right">${fmt(op.montantTVA)}</td>
+    <td class="td-solde ${op.solde>=0?'positive':'negative'}">${fmt(op.solde)}</td><td></td></tr>`;
 }
 function echHtml(t){return String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function panneauChantiersPrevus(m){
@@ -4356,7 +4375,8 @@ async function syncChantiers(){
       const svc=(f.Region||'').toUpperCase().includes('LMPM')?'LMPM':'PRGO';
       const entreprise=f.Entreprise||'Chantier';
 
-      if(f.Acompte && f.DateAcompte){
+      // Chantier déjà payé (ou acompte déjà reçu) : l'argent est dans la fiche de Carole, plus rien à prévoir
+      if(f.Acompte && f.DateAcompte && !f.Paye && !f.AcompteRecu){
         const ref=r.id+':acompte';
         if(!chantierRefAlreadyImported(ref)){
           const mm=parseInt((f.DateAcompte+'').split('-')[1],10), cible=donnees(anneeDe(f.DateAcompte,ANNEE_MIN));
@@ -4368,7 +4388,7 @@ async function syncChantiers(){
           }
         }
       }
-      if(f.MontantFacture && f.DateFacture){
+      if(f.MontantFacture && f.DateFacture && !f.Paye){
         const ref=r.id+':solde';
         if(!chantierRefAlreadyImported(ref)){
           const mm=parseInt((f.DateFacture+'').split('-')[1],10), cible=donnees(anneeDe(f.DateFacture,ANNEE_MIN));
