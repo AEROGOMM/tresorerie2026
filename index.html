@@ -2730,7 +2730,7 @@ function renderDC(){
         ${chargeSearchQuery?`<button class="btn btn-ghost" style="font-size:11px;padding:4px 8px" onclick="chargeSearchQuery='';render();">✕</button>`:''}
         <span style="font-family:'DM Mono',monospace;font-size:11px;color:var(--muted)">${chargeSearchQuery?`${mensuellesAffichees.length} / `:''}${mensuelles.length} charge(s) — ${fmt(totalMens)} / mois</span>
         <button class="btn btn-ghost" style="font-size:10px;padding:4px 10px" title="Crée les lignes prévisionnelles pour les mois/trimestres restants de l'année (charges mensuelles ET trimestrielles)" onclick="genererChargesPrevisionnelles()">🔮 Générer jusqu'à décembre</button>
-        <button class="btn btn-ghost" style="font-size:10px;padding:4px 10px;border-color:var(--rd);color:var(--rd)" title="Supprime les lignes identiques (date, libellé, montant, type) créées coup sur coup (Ordre proche) — épargne les factures distinctes d'un même fournisseur saisies à des moments différents" onclick="if(confirm('Rechercher et supprimer les doublons sur tous les mois ? Cette action est irréversible.'))nettoyerDoublons()">🧹 Nettoyer les doublons</button>
+        <button class="btn btn-ghost" style="font-size:10px;padding:4px 10px;border-color:var(--rd);color:var(--rd)" title="Supprime seulement les copies exactes créées par une sauvegarde interrompue (même numéro d'ordre). Une copie de sécurité est téléchargée avant." onclick="nettoyerDoublons()">🧹 Nettoyer les doublons</button>
       </span>
     </div>`;
   if(mensuelles.length===0){
@@ -2924,45 +2924,39 @@ function confirmerChargePrevisionnelle(chargeId, moisKey){
 }
 
 // -- Nettoyage des doublons créés par des charges dupliquées avant le correctif --
-function nettoyerDoublons(){
-  // Un vrai doublon accidentel est créé "coup sur coup" (double-clic, bug de génération) :
-  // ses lignes ont donc un Ordre très proche l'une de l'autre. Deux factures distinctes d'un
-  // même fournisseur, même si le texte et le montant sont identiques, sont saisies à des
-  // moments différents et ont des valeurs d'Ordre très éloignées — on ne les touche pas.
-  const SEUIL_PROXIMITE_ORDRE = 5000;
-  let removed=0;
-  for(let m=1;m<=12;m++){
-    SERVICES.forEach(s=>{
-      const arr=data[m][s.code]||[];
-      const parSignature={}; // signature -> liste des lignes correspondantes, dans l'ordre
-      arr.forEach(op=>{
-        const sig=`${op.date}|${op.libelle}|${op.montant}|${op.type}`;
-        if(!parSignature[sig])parSignature[sig]=[];
-        parSignature[sig].push(op);
-      });
-      const aSupprimer=new Set();
-      Object.values(parSignature).forEach(lignes=>{
-        if(lignes.length<2)return;
-        const triees=lignes.slice().sort((a,b)=>(a.ordre||0)-(b.ordre||0));
-        for(let i=1;i<triees.length;i++){
-          if(triees[i].recentDuplicate || triees[i-1].recentDuplicate) continue; // protégée : duplication volontaire pas encore ajustée
-          if((triees[i].ordre||0)-(triees[i-1].ordre||0) <= SEUIL_PROXIMITE_ORDRE){
-            aSupprimer.add(triees[i].id); // trop proche de la précédente : doublon probable
-          }
-        }
-      });
-      if(aSupprimer.size>0){
-        removed+=aSupprimer.size;
-        data[m][s.code]=arr.filter(op=>!aSupprimer.has(op.id));
-      }
-    });
-  }
+// Règle : le CRM donne à chaque saisie un numéro d'ordre unique. Deux lignes qui ont le même numéro ET le même
+// contenu sont donc des copies créées par une sauvegarde interrompue. Pour un chantier : même échéance présente
+// plusieurs fois. Deux vrais paiements identiques (numéros différents) et la fiche de Carole ne sont jamais touchés.
+function trouverDoublons(){
+  const groupes=new Map();
+  toutesLesLignes().forEach(l=>{
+    const o=l.op;let k;
+    if(o.origine==='Excel')return;
+    if(o.origine==='Chantier' && o.chantierRef)k=['C',o.chantierRef,o.montant,refDate(o)];
+    else if(o.ordre>0)k=[l.m,l.svc,o.ordre,o.libelle,o.montant,o.type,refDate(o),o.origine];
+    else return;
+    k=JSON.stringify(k);if(!groupes.has(k))groupes.set(k,[]);groupes.get(k).push(l);
+  });
+  const sup=[];
+  groupes.forEach(g=>{
+    if(g.length<2)return;
+    g.sort((a,b)=>(b.op.verifieBanque?1:0)-(a.op.verifieBanque?1:0)||(b.op.annonce?1:0)-(a.op.annonce?1:0));
+    sup.push(...g.slice(1)); // un exemplaire gardé, de préférence celui coché « Banque »
+  });
+  return sup;
+}
+async function nettoyerDoublons(){
+  if(!chargementOk||airtableState.syncing){notify('Attends la fin du chargement ou de la sauvegarde, puis réessaie','error');return;}
+  if(currentUser!=='David'){notify('Seul David peut supprimer les doublons','error');return;}
+  const sup=trouverDoublons();
+  if(!sup.length){notify('Aucun doublon détecté','success');return;}
+  if(!confirm(`🧹 ${sup.length} copie(s) en trop, toutes années confondues.\n\nUn exemplaire de chaque ligne est gardé. La fiche de Carole n'est pas touchée.\nUne copie de sécurité va être téléchargée, puis les copies seront supprimées dans Airtable (suppression définitive, 2 à 5 minutes).\n\nLe CRM doit être fermé sur les autres appareils. Continuer ?`))return;
+  sauvegardeSecurite();
+  const aEnlever=new Set(sup.map(l=>l.op));
+  Object.values(parAnnee).forEach(mois=>{for(let m=1;m<=12;m++)SERVICES.forEach(sv=>{mois[m][sv.code]=(mois[m][sv.code]||[]).filter(o=>!aEnlever.has(o));});});
+  enReserve=enReserve.filter(l=>!aEnlever.has(l.op));
   updateBadges();render();
-  if(removed>0){
-    notify(`🧹 ${removed} doublon(s) supprimé(s) — pense à cliquer ☁ Sauvegarder`,"success");
-  } else {
-    notify('Aucun doublon détecté','success');
-  }
+  await airtableSaveAll();
 }
 
 // -- Répare l'ordre de tri d'un mois : réassigne un ordre strictement croissant
@@ -4221,9 +4215,13 @@ async function envoyerDifferences(cle,d,colonnesAbsentes){
     p.forEach(x=>S.set(x.l.obj,{id:x.t.id,champs:{...x.t.champs,...x.diff}}));
   }
   // 3) suppressions faites sur cet appareil
+  let fait=0;
   for(const p of paquets(d.retraits,10)){
-    await atDeleteAll(table,p.map(x=>x.t.id));
+    const ids=p.map(x=>x.t.id);
+    try{await atEnvoyer('DELETE',table,'?'+ids.map(id=>'records[]='+id).join('&'));}
+    catch(e){if(e.status===404||e.status===403)await atDeleteAll(table,ids);else throw e;} // déjà supprimée ailleurs : une par une
     p.forEach(x=>S.delete(x.obj));
+    if(d.retraits.length>50)atSetStatus('warn',`Suppression en cours : ${++fait*10>d.retraits.length?d.retraits.length:fait*10} / ${d.retraits.length} — ne ferme pas la page`);
   }
 }
 
