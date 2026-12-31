@@ -1679,6 +1679,8 @@ function renderMonth(m){
         if(firstWeekDone){
           out+=compactMode?`<tr><td colspan="13" style="height:10px;background:transparent;padding:0;border:none"></td></tr>`:`<tr><td colspan="13" class="ecart-semaine" style="height:4cm;background:#FFFFFF;padding:0;border:none"></td></tr>`;
         }
+        // Bouton plein écran juste au-dessus de la première semaine (inutile quand on y est déjà)
+        if(!firstWeekDone && !modeLecture)out+=`<tr class="ligne-plein-ecran"><td colspan="13" style="padding:8px 12px"><button type="button" class="btn btn-primary" onclick="ouvrirLecture()">⛶ Plein écran</button></td></tr>`;
         firstWeekDone=true;
         out+=`<tr style="background:rgba(88,166,255,0.28)">
           <td colspan="13" style="padding:8px 12px;font-size:11px;font-weight:700;border-top:2px solid var(--accent)">
