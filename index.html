@@ -33,7 +33,7 @@
   .choix-annee button.actif{background:var(--accent);color:#fff;}
   tr.op-row.op-prevu td{background:#DDF3E4!important;color:#14532D!important;font-style:italic;border-top:1px dashed #3FB27F;border-bottom:1px dashed #3FB27F;font-size:12px;}
   tr.op-row.op-prevu td input.td-date-input{background:#fff!important;color:#14532D!important;border:1px solid #3FB27F!important;font-weight:700;color-scheme:light;}
-  /* Lecture plein écran d'un mois : seul le tableau reste, en consultation */
+  /* Lecture plein écran d'un mois : seul le tableau reste, toutes les cases sont modifiables */
   #barre-lecture{display:none;}
   .titre-mois{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
   body.lecture{overflow:hidden;}
@@ -51,25 +51,26 @@
   body.lecture .tableau-mois .table-header-bar{display:none;}
   body.lecture .tableau-mois thead th{position:sticky;top:0;z-index:5;background:var(--surface2);}
   body.lecture .tableau-mois.light-table thead th{background:#E3E7EB;}
-  body.lecture .op-row{pointer-events:none;}
   body.lecture .op-row input,body.lecture .op-row select{border-color:transparent!important;background:transparent!important;appearance:none;-webkit-appearance:none;}
   body.lecture .op-row input[type=checkbox]{appearance:auto;-webkit-appearance:auto;}
-  body.lecture .op-row input::-webkit-calendar-picker-indicator{display:none;}
-  body.lecture .op-row .drag-handle,body.lecture .op-row td:last-child>*,body.lecture .op-row .benef-vide{display:none;}
-  body.lecture .op-row .champ-libelle{min-width:520px!important;}
+  body.lecture .op-row input::-webkit-calendar-picker-indicator{margin:0 0 0 2px;padding:0;width:12px;height:12px;cursor:pointer;}
+  body.lecture .op-row :is(input,select){cursor:pointer;}
+  body.lecture .op-row input[type=text]{cursor:text;}
+  body.lecture .tableau-mois .op-row td :is(input:not([type=checkbox]),select):hover{box-shadow:0 0 0 1px var(--accent);border-radius:2px;}
+  body.lecture .tableau-mois .op-row td :is(input:not([type=checkbox]),select):focus{box-shadow:0 0 0 2px var(--accent);border-radius:2px;background:#fff!important;color:#1A1D24!important;outline:none;}
+  body.lecture .op-row td:last-child button{padding:0 4px!important;border:none;background:transparent;cursor:pointer;}
+  body.lecture .op-row :is(.benef-vide,select:has(option[value=""]:checked)){opacity:.45;}
+  body.lecture .op-row:hover :is(.benef-vide,select:has(option[value=""]:checked)){opacity:1;}
+  body.lecture .op-row .champ-libelle{min-width:380px!important;width:calc(100% - 100px)!important;}
   body.lecture .tableau-mois .op-row td input:not([type=checkbox]),body.lecture .tableau-mois .op-row td select{border-color:transparent!important;background:transparent!important;}
   /* même texte que la feuille de Carole : une seule taille (12 px à 100 %), lignes de 23 px */
   body.lecture .tableau-mois .op-row td,body.lecture .tableau-mois .op-row td *{font-family:Calibri,Carlito,'Segoe UI',Arial,sans-serif!important;font-size:12px!important;font-weight:400!important;line-height:16px;letter-spacing:0;}
-  body.lecture .tableau-mois .op-row td{padding:3px 8px;height:23px;white-space:nowrap;}
+  body.lecture .tableau-mois .op-row td{padding:3px 5px;height:23px;white-space:nowrap;}
   body.lecture .tableau-mois .op-row td input:not([type=checkbox]),body.lecture .tableau-mois .op-row td select{padding:0!important;border-width:0!important;height:16px;}
   body.lecture .tableau-mois .op-row td input[type=checkbox]{width:12px!important;height:12px!important;margin:0;vertical-align:middle;}
   body.lecture .tableau-mois .op-row td br{display:none;}
-  body.lecture .tableau-mois .op-row td select{width:auto!important;margin-right:6px;}
-  body.lecture .tableau-mois thead th{padding:4px 8px;}
-  /* colonnes secondaires (poignée, date de facturation, taux de TVA, boutons) et paliers vides masqués */
-  body.lecture .tableau-mois :is(thead th,.op-row td):is(:nth-child(1),:nth-child(4),:nth-child(10),:nth-child(13)){font-size:0!important;padding-left:0;padding-right:0;width:0;}
-  body.lecture .op-row td:is(:nth-child(4),:nth-child(10))>*{display:none;}
-  body.lecture .op-row select:has(option[value=""]:checked){display:none;}
+  body.lecture .tableau-mois .op-row td select{width:auto!important;max-width:84px;field-sizing:content;margin-right:4px;}
+  body.lecture .tableau-mois thead th{padding:4px 5px;white-space:normal;letter-spacing:0;line-height:1.15;}
   body.lecture .tableau-mois>div:not(.empty-state){display:none;}
   body.lecture .ecart-semaine{height:10px!important;background:transparent!important;}
   .header-actions{display:flex;gap:10px;align-items:center;}
@@ -1177,13 +1178,21 @@ function barreLecture(m,ops){
       <span>Solde fin de mois <b style="color:${fin>=0?'var(--income)':'var(--expense)'}">${fmt(fin)}</b></span></div>
     <div class="bl-grp"><button ${b} aria-label="Réduire" onclick="changerZoomLecture(-10)">−</button><span id="bl-zoom" style="font-size:12px;color:var(--muted);min-width:46px;text-align:center">${zoomLecture} %</span><button ${b} aria-label="Agrandir" onclick="changerZoomLecture(10)">+</button>
       <button ${b} onclick="toggleTableTheme()">${tableTheme==='light'?'🌙 Fond sombre':'☀️ Fond blanc'}</button>
+      <button class="btn btn-ghost" style="padding:6px 12px;font-size:14px;border-color:var(--income);color:var(--income)" title="Enregistrer les modifications dans Airtable" onclick="this.textContent='⏳ Sauvegarde…';airtableSaveAll().finally(()=>{this.textContent='☁ Sauvegarder'})">☁ Sauvegarder</button>
       <button class="btn btn-primary" onclick="fermerLecture()">✕ Quitter</button></div>
   </div>`;
 }
-document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)fermerLecture();});
+// Une boîte de dialogue du navigateur (TVA libre) coupe le plein écran : on garde alors la vue ouverte dans la fenêtre
+let finDialogue=0;
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement && Date.now()-finDialogue>1500)fermerLecture();});
 window.addEventListener('resize',ajusterLecture);
 document.addEventListener('keydown',e=>{
   if(!modeLecture)return;
+  const t=e.target;
+  if(t && t.closest && t.closest('input,select,textarea')){ // en cours de saisie : les flèches restent dans la case
+    if(e.key==='Enter' || e.key==='Escape')t.blur();
+    return;
+  }
   if(e.key==='Escape')fermerLecture();
   else if(e.key==='ArrowLeft')moisLecture(-1);
   else if(e.key==='ArrowRight')moisLecture(1);
@@ -1437,6 +1446,9 @@ function renderMonth(m){
   const tvaDeductibleEnc=computeTVAMouvementMonth(m,'D');
   const tvaADeclarerEnc=tvaCollecteeEnc-tvaDeductibleEnc;
 
+  // Plein écran : garder la position dans le tableau après une modification
+  const tabAvant=modeLecture?document.querySelector('.tableau-mois'):null;
+  const posAvant=tabAvant && tabAvant.dataset.mois===mKey && !scrollToLastReconciled ? [tabAvant.scrollTop,tabAvant.scrollLeft] : null;
   document.getElementById("page-content").innerHTML=`
   ${barreLecture(m,ops)}
   <div class="titre-mois"><div class="page-title">${mn} ${annee}</div><button class="btn btn-primary" onclick="ouvrirLecture()">⛶ Plein écran</button></div>
@@ -1715,6 +1727,8 @@ function renderMonth(m){
     })()}</tbody></table>
     <div style="padding:8px 16px;font-size:11px;color:var(--muted);border-top:1px solid var(--border)">💡 Le classement par mois, le tri chronologique et la TVA se basent uniquement sur la date d'<strong>encaissement/paiement</strong> — la date de facturation est une simple information, elle ne déplace plus rien. Glissez ⠿ pour déplacer une échéance sur une autre ligne (ou sur un mois dans le menu de gauche) : ça ajuste la date d'encaissement/paiement. Montants saisis en TTC — la TVA est recalculée automatiquement selon le taux choisi. Regroupement par semaine du lundi au dimanche.</div>`}
   </div>`;
+  const tabApres=document.querySelector('.tableau-mois');
+  if(tabApres){tabApres.dataset.mois=mKey;if(posAvant){tabApres.scrollTop=posAvant[0];tabApres.scrollLeft=posAvant[1];}}
   if(scrollToLastReconciled || scrollToOpId){
     scrollToLastReconciled=false;
     let cible=null;
@@ -1975,9 +1989,11 @@ function updateOpLibelle(m,svc,id,newLibelle){
   delete op.recentDuplicate;
   render();
 }
+// Accepte « 1 250,50 » comme « 1250.50 »
+function lireMontant(v){return parseFloat(String(v).replace(/\s/g,'').replace(',','.'));}
 function updateOpMontant(m,svc,id,newMontant){
   const op=findOp(m,svc,id);if(!op)return;
-  const val=parseFloat(newMontant);
+  const val=lireMontant(newMontant);
   if(!val||val<=0){notify('Montant invalide','error');render();return;}
   op.montant=val;
   delete op.recentDuplicate;
@@ -1999,8 +2015,9 @@ function updateOpTaux(m,svc,id,newTaux){
   const op=findOp(m,svc,id);if(!op)return;
   if(newTaux==='libre'){
     const val=prompt(`Montant de TVA (€) pour "${op.libelle}" :`, op.montantTVAManuel||'');
-    if(val===null)return; // annulé, on ne change rien
-    const parsed=parseFloat(val);
+    finDialogue=Date.now();
+    if(val===null){render();return;} // annulé, on ne change rien
+    const parsed=lireMontant(val);
     if(!parsed||parsed<0){notify('Montant de TVA invalide','error');return;}
     op.taux='libre';
     op.montantTVAManuel=parsed;
