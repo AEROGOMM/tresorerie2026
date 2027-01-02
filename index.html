@@ -1728,6 +1728,10 @@ function renderMonth(m){
     if(cible){
       const el=document.querySelector(`[data-op-id="${cible.id}"]`);
       if(el) setTimeout(()=>el.scrollIntoView({block:'center',behavior:'auto'}),0);
+    } else {
+      // Rien de coché « ✓ Banque » (mois à venir) : se placer sur le bouton Plein écran, au-dessus de la première semaine
+      const el=document.querySelector('.ligne-plein-ecran');
+      if(el) setTimeout(()=>el.scrollIntoView({block:'center',behavior:'auto'}),0);
     }
   }
 }
